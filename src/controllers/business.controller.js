@@ -12,6 +12,7 @@ import { generateSlug, getBusinessByIdentifier, isBusinessOwner } from '../servi
 import { BUSINESS_STATUS, getMediaUrl, isAdmin, NOTIFICATION_TYPES, ROLES, searchRegex } from '../utils/index.js'
 
 const formatBusinessForAdmin = (business) => {
+    
     if (!business) return business
 
     const data = { ...business }
@@ -121,17 +122,35 @@ export const getBusinesses = async (req, res, next) => {
         const { decoded, query } = req
         const { category, search, active, status } = query
         const { skip, limit, page, page_size } = getPagination(query)
+        const is_admin = isAdmin(decoded?.role)
 
         const filter = {}
 
         if (category) filter.category = category
-        if (search) filter.name = searchRegex(search)
-        if (active !== undefined) filter.active = active
-        if (status !== undefined) filter.status = status
+        if (active !== undefined) filter.active = active === true || active === 'true'
 
         if (!decoded || decoded?.role === ROLES.USER) {
             filter.status = BUSINESS_STATUS.APPROVED
             filter.active = true
+            if (search) filter.name = searchRegex(search)
+        } else if (is_admin) {
+            filter.status = status !== undefined && String(status).trim()
+                ? String(status).trim()
+                : BUSINESS_STATUS.APPROVED
+
+            if (search !== undefined && String(search).trim()) {
+                const regex = searchRegex(String(search).trim())
+                filter.$or = [
+                    { name: regex },
+                    { email: regex },
+                    { phone: regex },
+                    { 'address.city': regex },
+                    { 'address.formatted': regex },
+                ]
+            }
+        } else {
+            if (status !== undefined) filter.status = status
+            if (search) filter.name = searchRegex(search)
         }
 
         if (decoded?.role === ROLES.USER) {
@@ -140,10 +159,22 @@ export const getBusinesses = async (req, res, next) => {
             }
         }
 
-        const business_query = Business.find(filter)
-            .select('name category logo address verified')
-            .populate('category', 'name')
-            .sort({ featured: -1, createdAt: -1 })
+        const business_query = is_admin
+            ? Business.find(filter)
+                .select('-review_token')
+                .populate({
+                    path: 'user',
+                    select: 'name email image phone dialing_code',
+                })
+                .populate({
+                    path: 'category',
+                    select: 'name',
+                })
+                .sort({ createdAt: -1 })
+            : Business.find(filter)
+                .select('name category logo address verified')
+                .populate('category', 'name')
+                .sort({ featured: -1, createdAt: -1 })
 
         if (skip !== null && limit !== null) {
             business_query.skip(skip).limit(limit)
@@ -157,7 +188,12 @@ export const getBusinesses = async (req, res, next) => {
         return res.status(200).json({
             success: true,
             message: 'Businesses fetched successfully.',
-            ...buildPaginationResponse(businesses, total, page, page_size),
+            ...buildPaginationResponse(
+                is_admin ? businesses.map(formatBusinessForAdmin) : businesses,
+                total,
+                page,
+                page_size
+            ),
         })
 
     } catch (error) {
