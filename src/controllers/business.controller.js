@@ -373,7 +373,19 @@ export const updateBusiness = async (req, res, next) => {
         }
 
         if (isAdmin(decoded?.role)) {
-            if (status !== undefined) updated_fields.status = status
+            if (status !== undefined) {
+                if (
+                    business.status === BUSINESS_STATUS.APPROVED &&
+                    status !== BUSINESS_STATUS.APPROVED
+                ) {
+                    cleanupUploadedFiles()
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Approved businesses cannot be moved to pending or rejected.',
+                    })
+                }
+                updated_fields.status = status
+            }
             if (verified !== undefined) updated_fields.verified = verified
             if (featured !== undefined) updated_fields.featured = featured
             if (active !== undefined) updated_fields.active = active
@@ -526,11 +538,19 @@ export const getBusinessRequests = async (req, res, next) => {
         const { skip, limit, page, page_size } = getPagination(query)
 
         const filter = {}
+        const request_statuses = [BUSINESS_STATUS.PENDING, BUSINESS_STATUS.REJECTED]
+        const requested_status = status !== undefined ? String(status).trim() : BUSINESS_STATUS.PENDING
 
-        if (status !== undefined && String(status).trim() && String(status) !== 'all') {
-            filter.status = String(status).trim()
-        } else if (status === undefined) {
-            filter.status = BUSINESS_STATUS.PENDING
+        if (requested_status && requested_status !== 'all') {
+            if (!request_statuses.includes(requested_status)) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Business requests only support pending or rejected status.',
+                })
+            }
+            filter.status = requested_status
+        } else {
+            filter.status = { $in: request_statuses }
         }
 
         if (search !== undefined && String(search).trim()) {
@@ -703,10 +723,17 @@ export const rejectBusiness = async (req, res, next) => {
             })
         }
 
-        if (business.status === BUSINESS_STATUS.REJECTED) {
+        if (business.status === BUSINESS_STATUS.APPROVED) {
             return res.status(400).json({
                 success: false,
-                message: 'Business is already rejected.',
+                message: 'Approved businesses cannot be rejected.',
+            })
+        }
+
+        if (business.status !== BUSINESS_STATUS.PENDING) {
+            return res.status(400).json({
+                success: false,
+                message: 'Only pending businesses can be rejected.',
             })
         }
 
