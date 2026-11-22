@@ -22,7 +22,7 @@ const activeSpecialFilter = () => ({
 
 const populateBusiness = {
     path: 'business',
-    select: 'name logo user category status active address',
+    select: 'name logo image user category status active address',
     populate: { path: 'category', select: 'name' },
 }
 
