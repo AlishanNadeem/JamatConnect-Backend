@@ -7,6 +7,7 @@ import { makeFolders } from './src/helpers/folder.js'
 import { startGestureMessageJob } from './src/jobs/gesture-message.job.js'
 import { startMarketplaceExpiryJob } from './src/jobs/marketplace-expiry.job.js'
 import { startSpecialExpiryJob } from './src/jobs/special-expiry.job.js'
+import { startBillboardJob } from './src/jobs/billboard.job.js'
 
 dotenv.config()
 
@@ -21,6 +22,7 @@ const serverHandler = async () => {
         makeFolders()
         startMarketplaceExpiryJob()
         startSpecialExpiryJob()
+        startBillboardJob()
         startGestureMessageJob()
 
     } catch (e) {
