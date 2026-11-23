@@ -557,3 +557,14 @@ export const UPSERT_BUSINESS_REVIEW_VALIDATOR = Joi.object({
         'string.max': 'Comment cannot exceed 1000 characters.',
     }),
 })
+
+export const CLAIM_BILLBOARD_VALIDATOR = Joi.object({
+    business: Joi.string().required().messages({
+        'any.required': 'Business is required.',
+        'string.empty': 'Business cannot be empty.',
+    }),
+    special: Joi.string().required().messages({
+        'any.required': 'Special is required.',
+        'string.empty': 'Special cannot be empty.',
+    }),
+})

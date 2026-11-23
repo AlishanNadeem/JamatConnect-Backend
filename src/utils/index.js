@@ -144,6 +144,24 @@ export const generateRedemptionCode = (length = REDEMPTION_CODE_LENGTH) => {
     return Array.from({ length }, () => alphabet[crypto.randomInt(0, alphabet.length)]).join('')
 }
 
+export const BILLBOARD_ACTIVE_LIMIT = 5
+export const BILLBOARD_DURATION_DAYS = 30
+
+export const BILLBOARD_STATUS = {
+    ACTIVE: 'active',
+    WAITLISTED: 'waitlisted',
+}
+
+export const ENUM_BILLBOARD_STATUS = Object.values(BILLBOARD_STATUS)
+
+export const getBillboardTermDates = (from = new Date()) => {
+    const starts_at = new Date(from)
+    const ends_at = new Date(from)
+    ends_at.setDate(ends_at.getDate() + BILLBOARD_DURATION_DAYS)
+    ends_at.setHours(0, 0, 0, 0)
+    return { starts_at, ends_at }
+}
+
 export const EMPLOYMENT_TYPES = {
     FULL_TIME: "full_time",
     PART_TIME: "part_time",
