@@ -194,24 +194,33 @@ export const getMyBillboard = async (req, res, next) => {
     }
 }
 
+// Active slots whose business is approved and live and whose special is still running.
+const findVisibleBillboards = async () => {
+    const actives = await Billboard.find({
+        status: BILLBOARD_STATUS.ACTIVE,
+        ends_at: { $gt: new Date() },
+    })
+        .populate(populateBillboard)
+        .populate({
+            path: 'business',
+            select: 'name logo image category status active',
+            populate: { path: 'category', select: 'name' },
+        })
+        .sort({ impressions: 1, createdAt: 1 })
+        .lean({ virtuals: true })
+
+    return actives.filter((slot) => {
+        const business = slot.business || slot.special?.business
+        const special = slot.special
+        if (!business || business.status !== BUSINESS_STATUS.APPROVED || !business.active) return false
+        if (!isLiveSpecial(special)) return false
+        return true
+    })
+}
+
 export const getActiveBillboard = async (req, res, next) => {
     try {
-        const actives = await Billboard.find({
-            status: BILLBOARD_STATUS.ACTIVE,
-            ends_at: { $gt: new Date() },
-        })
-            .populate(populateBillboard)
-            .populate('business', 'name logo image category status active')
-            .sort({ impressions: 1, createdAt: 1 })
-            .lean({ virtuals: true })
-
-        const visible = actives.filter((slot) => {
-            const business = slot.business || slot.special?.business
-            const special = slot.special
-            if (!business || business.status !== BUSINESS_STATUS.APPROVED || !business.active) return false
-            if (!isLiveSpecial(special)) return false
-            return true
-        })
+        const visible = await findVisibleBillboards()
 
         if (!visible.length) {
             return res.status(200).json({
@@ -237,6 +246,32 @@ export const getActiveBillboard = async (req, res, next) => {
         })
     } catch (error) {
         logger.error(`Get Active Billboard Error: ${error.message}`)
+        next(error)
+    }
+}
+
+// Every visible slot, for the rotating Home billboard. Each one shown counts as an impression.
+export const getActiveBillboards = async (req, res, next) => {
+    try {
+        const visible = await findVisibleBillboards()
+
+        if (visible.length) {
+            await Billboard.updateMany(
+                { _id: { $in: visible.map((slot) => slot._id) } },
+                { $inc: { impressions: 1 } },
+            )
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: visible.length ? 'Active billboards fetched successfully.' : 'No active billboards.',
+            data: visible.map((slot) => mapSlot({
+                ...slot,
+                impressions: (slot.impressions || 0) + 1,
+            })),
+        })
+    } catch (error) {
+        logger.error(`Get Active Billboards Error: ${error.message}`)
         next(error)
     }
 }
