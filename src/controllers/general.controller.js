@@ -2,7 +2,11 @@ import dotenv from "dotenv"
 import fs from 'fs/promises'
 import path from 'path'
 import logger from '../config/logger.js'
-import { EMPLOYMENT_TYPE_OPTIONS, WORKPLACE_TYPE_OPTIONS } from '../utils/index.js'
+import Business from '../models/business.model.js'
+import Job from '../models/job.model.js'
+import Marketplace from '../models/marketplace.model.js'
+import Special from '../models/special.model.js'
+import { BUSINESS_STATUS, EMPLOYMENT_TYPE_OPTIONS, ROLES, WORKPLACE_TYPE_OPTIONS } from '../utils/index.js'
 
 dotenv.config()
 
@@ -102,6 +106,67 @@ export const getVersion = async (req, res, next) => {
 
     } catch (error) {
         logger.error(`Get Version Error: ${error.message}`)
+        next(error)
+    }
+}
+
+// Totals for the Home dashboard tiles. Each count uses the same rules as the
+// matching list endpoint, so a tile always agrees with the list it opens.
+export const getHomeCounts = async (req, res, next) => {
+    try {
+
+        const { decoded } = req
+        const is_user = decoded?.role === ROLES.USER
+        const now = new Date()
+
+        const live_business_ids = await Business.find({
+            status: BUSINESS_STATUS.APPROVED,
+            active: true,
+        }).distinct('_id')
+
+        // Users don't see their own businesses, jobs or listings in those lists.
+        const own_business_ids = is_user
+            ? await Business.find({ user: decoded.id }).distinct('_id')
+            : []
+
+        const own_ids = new Set(own_business_ids.map(String))
+        const other_business_ids = live_business_ids.filter((id) => !own_ids.has(String(id)))
+
+        const marketplace_filter = {
+            is_expired: false,
+            active: true,
+            expires_at: { $gt: now },
+        }
+
+        if (is_user) marketplace_filter.user = { $ne: decoded.id }
+
+        const [specials, businesses, jobs, listings] = await Promise.all([
+            Special.countDocuments({
+                is_active: true,
+                expires_at: { $gt: now },
+                business: { $in: live_business_ids },
+            }),
+            Business.countDocuments({ _id: { $in: other_business_ids } }),
+            Job.countDocuments({
+                closed: false,
+                business: { $in: other_business_ids },
+            }),
+            Marketplace.countDocuments(marketplace_filter),
+        ])
+
+        return res.status(200).json({
+            success: true,
+            message: 'Home counts fetched successfully.',
+            data: {
+                specials,
+                businesses,
+                jobs,
+                listings,
+            },
+        })
+
+    } catch (error) {
+        logger.error(`Get Home Counts Error: ${error.message}`)
         next(error)
     }
 }
