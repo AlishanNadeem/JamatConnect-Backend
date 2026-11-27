@@ -9,6 +9,9 @@ const validator = (schema, options = { optional: false }) => (req, res, next) =>
         if (req.file?.path) {
             removeFiles(req.file.path)
         }
+        // Multi-file uploads: array from .array(), object of arrays from .fields().
+        const files = Array.isArray(req.files) ? req.files : Object.values(req.files || {}).flat()
+        if (files.length) removeFiles(files.map((file) => file.path))
     }
 
     if (!req.body || Object.keys(req.body).length === 0) {

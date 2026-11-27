@@ -452,6 +452,8 @@ export const UPDATE_MARKETPLACE_VALIDATOR = Joi.object({
     }),
     is_expired: Joi.boolean().truthy('true', '1').falsy('false', '0').optional(),
     active: Joi.boolean().truthy('true', '1').falsy('false', '0').optional(),
+    // JSON array of existing image paths to keep, in order. New uploads are appended after them.
+    kept_images: Joi.string().allow('').optional(),
 })
 
 export const CREATE_JOB_VALIDATOR = Joi.object({
