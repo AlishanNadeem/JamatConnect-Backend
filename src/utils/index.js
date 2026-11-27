@@ -145,6 +145,8 @@ export const generateRedemptionCode = (length = REDEMPTION_CODE_LENGTH) => {
 }
 
 export const BILLBOARD_ACTIVE_LIMIT = 5
+
+export const MARKETPLACE_MAX_IMAGES = 10
 export const BILLBOARD_DURATION_DAYS = 30
 
 export const BILLBOARD_STATUS = {
