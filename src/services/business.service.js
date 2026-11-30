@@ -65,4 +65,7 @@ export const attachLiveDealsCount = async (businesses) => {
 
 }
 
-export const isBusinessOwner = (business, user_id) => business.user.toString() === user_id
+export const isBusinessOwner = (business, user_id) => {
+    const owner_id = business?.user?._id || business?.user
+    return String(owner_id) === String(user_id)
+}

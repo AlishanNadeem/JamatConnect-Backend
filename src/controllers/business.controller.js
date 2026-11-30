@@ -7,8 +7,26 @@ import BusinessCategory from '../models/business-category.model.js'
 import BusinessReview from '../models/business-review.model.js'
 import BusinessView from '../models/business-view.model.js'
 import Job from '../models/job.model.js'
+import { sendPushToUser } from '../services/notification.service.js'
 import { attachLiveDealsCount, generateSlug, getBusinessByIdentifier, isBusinessOwner } from '../services/business.service.js'
-import { BUSINESS_STATUS, getMediaUrl, isAdmin, ROLES, searchRegex } from '../utils/index.js'
+import { BUSINESS_STATUS, getMediaUrl, isAdmin, NOTIFICATION_TYPES, ROLES, searchRegex } from '../utils/index.js'
+
+const formatBusinessForAdmin = (business) => {
+    
+    if (!business) return business
+
+    const data = { ...business }
+    delete data.review_token
+
+    if (data.user && typeof data.user === 'object') {
+        data.user = {
+            ...data.user,
+            image_url: data.user.image_url || getMediaUrl(data.user.image),
+        }
+    }
+
+    return data
+}
 
 const getViewDate = () => new Date().toISOString().slice(0, 10)
 
@@ -73,13 +91,17 @@ export const createBusiness = async (req, res, next) => {
             hours: hours || [],
             logo: uploaded_logo,
             image: uploaded_image,
+            status: BUSINESS_STATUS.PENDING,
+            rejection_reason: null,
+            approved_at: null,
+            approved_by: null,
             review_token: generateReviewToken(),
         })
 
         await business.save()
         business = business.toObject({ virtuals: true })
 
-        logger.info(`Business created: ${business.name}`)
+        logger.info(`Business created (pending approval): ${business.name}`)
 
         return res.status(201).json({
             success: true,
@@ -100,17 +122,35 @@ export const getBusinesses = async (req, res, next) => {
         const { decoded, query } = req
         const { category, search, active, status } = query
         const { skip, limit, page, page_size } = getPagination(query)
+        const is_admin = isAdmin(decoded?.role)
 
         const filter = {}
 
         if (category) filter.category = category
-        if (search) filter.name = searchRegex(search)
-        if (active !== undefined) filter.active = active
-        if (status !== undefined) filter.status = status
+        if (active !== undefined) filter.active = active === true || active === 'true'
 
         if (!decoded || decoded?.role === ROLES.USER) {
             filter.status = BUSINESS_STATUS.APPROVED
             filter.active = true
+            if (search) filter.name = searchRegex(search)
+        } else if (is_admin) {
+            filter.status = status !== undefined && String(status).trim()
+                ? String(status).trim()
+                : BUSINESS_STATUS.APPROVED
+
+            if (search !== undefined && String(search).trim()) {
+                const regex = searchRegex(String(search).trim())
+                filter.$or = [
+                    { name: regex },
+                    { email: regex },
+                    { phone: regex },
+                    { 'address.city': regex },
+                    { 'address.formatted': regex },
+                ]
+            }
+        } else {
+            if (status !== undefined) filter.status = status
+            if (search) filter.name = searchRegex(search)
         }
 
         if (decoded?.role === ROLES.USER) {
@@ -119,10 +159,22 @@ export const getBusinesses = async (req, res, next) => {
             }
         }
 
-        const business_query = Business.find(filter)
-            .select('name category logo address verified review_count average_rating')
-            .populate('category', 'name')
-            .sort({ featured: -1, createdAt: -1 })
+        const business_query = is_admin
+            ? Business.find(filter)
+                .select('-review_token')
+                .populate({
+                    path: 'user',
+                    select: 'name email image phone dialing_code',
+                })
+                .populate({
+                    path: 'category',
+                    select: 'name',
+                })
+                .sort({ createdAt: -1 })
+            : Business.find(filter)
+                .select('name category logo address verified review_count average_rating')
+                .populate('category', 'name')
+                .sort({ featured: -1, createdAt: -1 })
 
         if (skip !== null && limit !== null) {
             business_query.skip(skip).limit(limit)
@@ -136,7 +188,12 @@ export const getBusinesses = async (req, res, next) => {
         return res.status(200).json({
             success: true,
             message: 'Businesses fetched successfully.',
-            ...buildPaginationResponse(await attachLiveDealsCount(businesses), total, page, page_size),
+            ...buildPaginationResponse(
+                is_admin ? businesses.map(formatBusinessForAdmin) : await attachLiveDealsCount(businesses),
+                total,
+                page,
+                page_size
+            ),
         })
 
     } catch (error) {
@@ -352,7 +409,19 @@ export const updateBusiness = async (req, res, next) => {
         }
 
         if (isAdmin(decoded?.role)) {
-            if (status !== undefined) updated_fields.status = status
+            if (status !== undefined) {
+                if (
+                    business.status === BUSINESS_STATUS.APPROVED &&
+                    status !== BUSINESS_STATUS.APPROVED
+                ) {
+                    cleanupUploadedFiles()
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Approved businesses cannot be moved to pending or rejected.',
+                    })
+                }
+                updated_fields.status = status
+            }
             if (verified !== undefined) updated_fields.verified = verified
             if (featured !== undefined) updated_fields.featured = featured
             if (active !== undefined) updated_fields.active = active
@@ -494,6 +563,255 @@ export const recordBusinessView = async (req, res, next) => {
 
     } catch (error) {
         logger.error(`Record Business View Error: ${error.message}`)
+        next(error)
+    }
+}
+
+export const getBusinessRequests = async (req, res, next) => {
+    try {
+        const { query } = req
+        const { search, status } = query
+        const { skip, limit, page, page_size } = getPagination(query)
+
+        const filter = {}
+        const request_statuses = [BUSINESS_STATUS.PENDING, BUSINESS_STATUS.REJECTED]
+        const requested_status = status !== undefined ? String(status).trim() : BUSINESS_STATUS.PENDING
+
+        if (requested_status && requested_status !== 'all') {
+            if (!request_statuses.includes(requested_status)) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Business requests only support pending or rejected status.',
+                })
+            }
+            filter.status = requested_status
+        } else {
+            filter.status = { $in: request_statuses }
+        }
+
+        if (search !== undefined && String(search).trim()) {
+            const regex = searchRegex(String(search).trim())
+            filter.$or = [
+                { name: regex },
+                { email: regex },
+                { phone: regex },
+                { 'address.city': regex },
+                { 'address.formatted': regex },
+            ]
+        }
+
+        const [businesses, total] = await Promise.all([
+            Business.find(filter)
+                .select('-review_token')
+                .populate({
+                    path: 'user',
+                    select: 'name email image phone dialing_code',
+                })
+                .populate({
+                    path: 'category',
+                    select: 'name',
+                })
+                .sort({ createdAt: -1 })
+                .skip(skip)
+                .limit(limit)
+                .lean({ virtuals: true }),
+            Business.countDocuments(filter),
+        ])
+
+        return res.status(200).json({
+            success: true,
+            message: 'Business requests fetched successfully.',
+            ...buildPaginationResponse(businesses.map(formatBusinessForAdmin), total, page, page_size),
+        })
+    } catch (error) {
+        logger.error(`Get Business Requests Error: ${error.message}`)
+        next(error)
+    }
+}
+
+export const getBusinessRequestById = async (req, res, next) => {
+    try {
+        const { params } = req
+        const { id } = params
+
+        const business = await Business.findById(id)
+            .select('-review_token')
+            .populate({
+                path: 'user',
+                select: 'name email image phone dialing_code country_code',
+            })
+            .populate({
+                path: 'category',
+                select: 'name',
+            })
+            .populate({
+                path: 'approved_by',
+                select: 'name email',
+            })
+            .lean({ virtuals: true })
+
+        if (!business) {
+            return res.status(404).json({
+                success: false,
+                message: 'Business not found.',
+            })
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'Business request fetched successfully.',
+            data: formatBusinessForAdmin(business),
+        })
+    } catch (error) {
+        logger.error(`Get Business Request Error: ${error.message}`)
+        next(error)
+    }
+}
+
+export const approveBusiness = async (req, res, next) => {
+    try {
+        const { params, decoded } = req
+        const { id } = params
+
+        const business = await Business.findById(id)
+
+        if (!business) {
+            return res.status(404).json({
+                success: false,
+                message: 'Business not found.',
+            })
+        }
+
+        if (business.status === BUSINESS_STATUS.APPROVED) {
+            return res.status(400).json({
+                success: false,
+                message: 'Business is already approved.',
+            })
+        }
+
+        business.status = BUSINESS_STATUS.APPROVED
+        business.rejection_reason = null
+        business.approved_at = new Date()
+        business.approved_by = decoded.id
+        await business.save()
+
+        const data = await Business.findById(business._id)
+            .select('-review_token')
+            .populate({
+                path: 'user',
+                select: 'name email image phone dialing_code country_code',
+            })
+            .populate({
+                path: 'category',
+                select: 'name',
+            })
+            .populate({
+                path: 'approved_by',
+                select: 'name email',
+            })
+            .lean({ virtuals: true })
+
+        sendPushToUser({
+            user_id: business.user,
+            title: 'Business approved',
+            body: `${business.name} has been approved and is now live.`,
+            type: NOTIFICATION_TYPES.BUSINESS_APPROVED,
+            data: {
+                business_id: String(business._id),
+                status: BUSINESS_STATUS.APPROVED,
+            },
+        })
+
+        logger.info(`Business approved: ${business.name} by ${decoded.id}`)
+
+        return res.status(200).json({
+            success: true,
+            message: 'Business approved successfully.',
+            data: formatBusinessForAdmin(data),
+        })
+    } catch (error) {
+        logger.error(`Approve Business Error: ${error.message}`)
+        next(error)
+    }
+}
+
+export const rejectBusiness = async (req, res, next) => {
+    try {
+        const { params, body, decoded } = req
+        const { id } = params
+        const { rejection_reason } = body
+
+        const reason = String(rejection_reason || '').trim()
+
+        if (!reason) {
+            return res.status(400).json({
+                success: false,
+                message: 'Rejection reason is required.',
+            })
+        }
+
+        const business = await Business.findById(id)
+
+        if (!business) {
+            return res.status(404).json({
+                success: false,
+                message: 'Business not found.',
+            })
+        }
+
+        if (business.status === BUSINESS_STATUS.APPROVED) {
+            return res.status(400).json({
+                success: false,
+                message: 'Approved businesses cannot be rejected.',
+            })
+        }
+
+        if (business.status !== BUSINESS_STATUS.PENDING) {
+            return res.status(400).json({
+                success: false,
+                message: 'Only pending businesses can be rejected.',
+            })
+        }
+
+        business.status = BUSINESS_STATUS.REJECTED
+        business.rejection_reason = reason
+        business.approved_at = null
+        business.approved_by = null
+        await business.save()
+
+        const data = await Business.findById(business._id)
+            .select('-review_token')
+            .populate({
+                path: 'user',
+                select: 'name email image phone dialing_code country_code',
+            })
+            .populate({
+                path: 'category',
+                select: 'name',
+            })
+            .lean({ virtuals: true })
+
+        sendPushToUser({
+            user_id: business.user,
+            title: 'Business rejected',
+            body: `${business.name} was rejected. Reason: ${reason}`,
+            type: NOTIFICATION_TYPES.BUSINESS_REJECTED,
+            data: {
+                business_id: String(business._id),
+                status: BUSINESS_STATUS.REJECTED,
+                rejection_reason: reason,
+            },
+        })
+
+        logger.info(`Business rejected: ${business.name} by ${decoded.id}`)
+
+        return res.status(200).json({
+            success: true,
+            message: 'Business rejected successfully.',
+            data: formatBusinessForAdmin(data),
+        })
+    } catch (error) {
+        logger.error(`Reject Business Error: ${error.message}`)
         next(error)
     }
 }

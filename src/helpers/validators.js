@@ -399,6 +399,15 @@ export const UPDATE_BUSINESS_VALIDATOR = Joi.object({
     rejection_reason: Joi.string().allow(null, '').optional(),
 })
 
+export const REJECT_BUSINESS_VALIDATOR = Joi.object({
+    rejection_reason: Joi.string().trim().min(3).max(500).required().messages({
+        'any.required': 'Rejection reason is required.',
+        'string.empty': 'Rejection reason is required.',
+        'string.min': 'Rejection reason must be at least 3 characters long.',
+        'string.max': 'Rejection reason cannot exceed 500 characters.',
+    }),
+})
+
 export const CREATE_MARKETPLACE_VALIDATOR = Joi.object({
     name: Joi.string().min(2).max(100).required().messages({
         'any.required': 'Listing name is required.',
