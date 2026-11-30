@@ -3,7 +3,8 @@ import { buildPaginationResponse, getPagination } from '../helpers/pagination.js
 import Business from '../models/business.model.js'
 import BusinessReview from '../models/business-review.model.js'
 import { getBusinessByIdentifier, isBusinessOwner } from '../services/business.service.js'
-import { BUSINESS_STATUS, getMediaUrl } from '../utils/index.js'
+import { sendPushToUser } from '../services/notification.service.js'
+import { BUSINESS_STATUS, getMediaUrl, NOTIFICATION_TYPES } from '../utils/index.js'
 
 const mapReview = (review) => ({
     id: String(review._id),
@@ -108,9 +109,26 @@ const createReviewForBusiness = async (business, user_id, { rating, comment }) =
         select: 'name image',
     })
 
+    const mapped_review = mapReview(review.toObject({ virtuals: true }))
+    const owner_id = business.user?._id || business.user
+    const reviewer_name = mapped_review.name || 'Someone'
+    const star_label = `${mapped_review.rating} star${mapped_review.rating === 1 ? '' : 's'}`
+
+    sendPushToUser({
+        user_id: owner_id,
+        title: 'New review received',
+        body: `${reviewer_name} left a ${star_label} review on ${business.name}.`,
+        type: NOTIFICATION_TYPES.BUSINESS_REVIEW,
+        data: {
+            business_id: String(business._id),
+            review_id: mapped_review.id,
+            rating: String(mapped_review.rating),
+        },
+    })
+
     return {
         stats,
-        review: mapReview(review.toObject({ virtuals: true })),
+        review: mapped_review,
     }
 }
 

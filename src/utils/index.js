@@ -209,6 +209,7 @@ export const NOTIFICATION_TYPES = {
     DAILY_GESTURE: 'daily_gesture',
     BUSINESS_APPROVED: 'business_approved',
     BUSINESS_REJECTED: 'business_rejected',
+    BUSINESS_REVIEW: 'business_review',
     GENERAL: 'general',
 }
 
