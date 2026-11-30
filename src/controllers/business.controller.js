@@ -116,13 +116,22 @@ export const createBusiness = async (req, res, next) => {
     }
 }
 
+// Sort orders for the member business list (?sort=...). Unknown or missing values use "newest".
+const BUSINESS_SORTS = {
+    newest: { featured: -1, createdAt: -1 },
+    top_rated: { average_rating: -1, review_count: -1, createdAt: -1 },
+    most_reviewed: { review_count: -1, average_rating: -1, createdAt: -1 },
+    name: { name: 1, _id: 1 },
+}
+
 export const getBusinesses = async (req, res, next) => {
     try {
 
         const { decoded, query } = req
-        const { category, search, active, status } = query
+        const { category, search, active, status, sort } = query
         const { skip, limit, page, page_size } = getPagination(query)
         const is_admin = isAdmin(decoded?.role)
+        const sort_order = BUSINESS_SORTS[sort] || BUSINESS_SORTS.newest
 
         const filter = {}
 
@@ -174,7 +183,8 @@ export const getBusinesses = async (req, res, next) => {
             : Business.find(filter)
                 .select('name category logo address verified review_count average_rating')
                 .populate('category', 'name')
-                .sort({ featured: -1, createdAt: -1 })
+                .sort(sort_order)
+                .collation({ locale: 'en', strength: 2 })
 
         if (skip !== null && limit !== null) {
             business_query.skip(skip).limit(limit)
