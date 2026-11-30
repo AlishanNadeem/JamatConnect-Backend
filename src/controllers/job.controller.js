@@ -1,3 +1,4 @@
+import mongoose from 'mongoose'
 import logger from '../config/logger.js'
 import { buildPaginationResponse, getPagination } from '../helpers/pagination.js'
 import Business from '../models/business.model.js'
@@ -68,7 +69,7 @@ export const getJobs = async (req, res, next) => {
     try {
 
         const { query, decoded } = req
-        const { business, employment_type, workplace_type, search } = query
+        const { business, employment_type, workplace_type, search, listed, category } = query
         const { skip, limit, page, page_size } = getPagination(query)
 
         const filter = {
@@ -78,6 +79,21 @@ export const getJobs = async (req, res, next) => {
         if (employment_type) filter.employment_type = employment_type
         if (workplace_type) filter.workplace_type = workplace_type
         if (search) filter.title = searchRegex(search)
+
+        // listed = number of days, e.g. 1, 3, 7 or 14: only jobs posted within that window
+        const listed_days = parseInt(listed)
+        if (listed_days > 0) filter.createdAt = { $gte: new Date(Date.now() - listed_days * 24 * 60 * 60 * 1000) }
+
+        // category = business category id: only jobs from businesses in that category
+        if (category && !mongoose.isValidObjectId(category)) {
+            return res.status(200).json({
+                success: true,
+                message: 'Jobs fetched successfully.',
+                ...buildPaginationResponse([], 0, page, page_size),
+            })
+        }
+
+        const category_filter = category ? { category } : {}
 
         const owned_business_ids = await Business.find({ user: decoded.id }).distinct('_id')
 
@@ -93,7 +109,7 @@ export const getJobs = async (req, res, next) => {
                 })
             }
 
-            const business_exists = await Business.exists({ _id: business, status: BUSINESS_STATUS.APPROVED, active: true })
+            const business_exists = await Business.exists({ _id: business, status: BUSINESS_STATUS.APPROVED, active: true, ...category_filter })
 
             if (!business_exists) {
                 return res.status(200).json({
@@ -111,6 +127,7 @@ export const getJobs = async (req, res, next) => {
                 status: BUSINESS_STATUS.APPROVED,
                 active: true,
                 _id: { $nin: owned_business_ids },
+                ...category_filter,
             }).distinct('_id')
             filter.business = { $in: approved_business_ids }
 
