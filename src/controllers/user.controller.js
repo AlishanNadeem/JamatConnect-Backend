@@ -9,6 +9,7 @@ import Business from '../models/business.model.js'
 import Job from '../models/job.model.js'
 import JobApplication from '../models/job-application.model.js'
 import User from '../models/user.model.js'
+import { attachLiveDealsCount } from '../services/business.service.js'
 import { AUTH_TYPES, DUMMY_USER_IMAGE_PATH, generatePassword, LOGIN_LOG_EVENTS, ROLES, searchRegex } from '../utils/index.js'
 
 const USER_PUBLIC_SELECT = '-password -fcm_tokens -device_ids'
@@ -699,7 +700,7 @@ export const getSavedBusinesses = async (req, res, next) => {
         const businesses = await Business.find({
             _id: { $in: saved_ids },
         })
-            .select('name category logo address verified')
+            .select('name category logo address verified review_count average_rating')
             .populate('category', 'name')
             .lean({ virtuals: true })
 
@@ -709,7 +710,7 @@ export const getSavedBusinesses = async (req, res, next) => {
         return res.status(200).json({
             success: true,
             message: 'Saved businesses fetched successfully.',
-            data: businesses,
+            data: await attachLiveDealsCount(businesses),
         })
     } catch (error) {
         logger.error(`Get Saved Businesses Error: ${error.message}`)

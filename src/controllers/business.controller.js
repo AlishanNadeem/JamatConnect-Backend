@@ -7,7 +7,7 @@ import BusinessCategory from '../models/business-category.model.js'
 import BusinessReview from '../models/business-review.model.js'
 import BusinessView from '../models/business-view.model.js'
 import Job from '../models/job.model.js'
-import { generateSlug, getBusinessByIdentifier, isBusinessOwner } from '../services/business.service.js'
+import { attachLiveDealsCount, generateSlug, getBusinessByIdentifier, isBusinessOwner } from '../services/business.service.js'
 import { BUSINESS_STATUS, getMediaUrl, isAdmin, ROLES, searchRegex } from '../utils/index.js'
 
 const getViewDate = () => new Date().toISOString().slice(0, 10)
@@ -120,7 +120,7 @@ export const getBusinesses = async (req, res, next) => {
         }
 
         const business_query = Business.find(filter)
-            .select('name category logo address verified')
+            .select('name category logo address verified review_count average_rating')
             .populate('category', 'name')
             .sort({ featured: -1, createdAt: -1 })
 
@@ -136,7 +136,7 @@ export const getBusinesses = async (req, res, next) => {
         return res.status(200).json({
             success: true,
             message: 'Businesses fetched successfully.',
-            ...buildPaginationResponse(businesses, total, page, page_size),
+            ...buildPaginationResponse(await attachLiveDealsCount(businesses), total, page, page_size),
         })
 
     } catch (error) {
