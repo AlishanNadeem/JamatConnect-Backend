@@ -65,6 +65,13 @@ export const createJob = async (req, res, next) => {
     }
 }
 
+// Turns "a,b" or ["a", "b"] into ["a", "b"], dropping empty values.
+const toList = (value) => {
+    if (value === undefined || value === null || value === '') return []
+    const values = Array.isArray(value) ? value : String(value).split(',')
+    return values.map((item) => String(item).trim()).filter(Boolean)
+}
+
 export const getJobs = async (req, res, next) => {
     try {
 
@@ -76,16 +83,25 @@ export const getJobs = async (req, res, next) => {
             closed: false,
         }
 
-        if (employment_type) filter.employment_type = employment_type
-        if (workplace_type) filter.workplace_type = workplace_type
-        if (search) filter.title = searchRegex(search)
+        // employment_type, workplace_type and category accept several values, comma separated
+        // (e.g. employment_type=full_time,casual); a job matches if it has any of them.
+        const employment_types = toList(employment_type)
+        const workplace_types = toList(workplace_type)
+        const categories = toList(category)
+
+        if (employment_types.length) filter.employment_type = { $in: employment_types }
+        if (workplace_types.length) filter.workplace_type = { $in: workplace_types }
+        // search matches the job title or the business name (applied below, once the businesses are known)
+        const search_text = typeof search === 'string' ? search.trim() : ''
 
         // listed = number of days, e.g. 1, 3, 7 or 14: only jobs posted within that window
         const listed_days = parseInt(listed)
         if (listed_days > 0) filter.createdAt = { $gte: new Date(Date.now() - listed_days * 24 * 60 * 60 * 1000) }
 
-        // category = business category id: only jobs from businesses in that category
-        if (category && !mongoose.isValidObjectId(category)) {
+        // category = business category ids: only jobs from businesses in those categories
+        const category_ids = categories.filter((id) => mongoose.isValidObjectId(id))
+
+        if (categories.length && !category_ids.length) {
             return res.status(200).json({
                 success: true,
                 message: 'Jobs fetched successfully.',
@@ -93,7 +109,7 @@ export const getJobs = async (req, res, next) => {
             })
         }
 
-        const category_filter = category ? { category } : {}
+        const category_filter = category_ids.length ? { category: { $in: category_ids } } : {}
 
         const owned_business_ids = await Business.find({ user: decoded.id }).distinct('_id')
 
@@ -131,6 +147,16 @@ export const getJobs = async (req, res, next) => {
             }).distinct('_id')
             filter.business = { $in: approved_business_ids }
 
+        }
+
+        if (search_text) {
+            const search_regex = searchRegex(search_text)
+            const name_matched_business_ids = await Business.find({ name: search_regex }).distinct('_id')
+
+            filter.$or = [
+                { title: search_regex },
+                { business: { $in: name_matched_business_ids } },
+            ]
         }
 
         const job_query = Job.find(filter)
