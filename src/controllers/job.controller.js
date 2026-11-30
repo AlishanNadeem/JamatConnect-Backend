@@ -72,11 +72,18 @@ const toList = (value) => {
     return values.map((item) => String(item).trim()).filter(Boolean)
 }
 
+// Sort orders for the member job list (?sort=...). Unknown or missing values use "newest".
+// "top_rated_employers" orders by the job's business rating (see getJobs).
+const JOB_SORTS = {
+    newest: { createdAt: -1 },
+    title: { title: 1, _id: 1 },
+}
+
 export const getJobs = async (req, res, next) => {
     try {
 
         const { query, decoded } = req
-        const { business, employment_type, workplace_type, search, listed, category } = query
+        const { business, employment_type, workplace_type, search, listed, category, sort } = query
         const { skip, limit, page, page_size } = getPagination(query)
 
         const filter = {
@@ -159,19 +166,67 @@ export const getJobs = async (req, res, next) => {
             ]
         }
 
-        const job_query = Job.find(filter)
-            .select('title employment_type workplace_type location business createdAt')
-            .populate('business', 'name logo')
-            .sort({ createdAt: -1 })
+        const job_fields = 'title employment_type workplace_type location business createdAt'
 
-        if (skip !== null && limit !== null) {
-            job_query.skip(skip).limit(limit)
+        let jobs
+
+        if (sort === 'top_rated_employers') {
+
+            // Order by the business's rating (then review count, then newest) in the database,
+            // so paging still works, then load the page's jobs in that order.
+            const match = { ...filter }
+            if (typeof match.business === 'string') match.business = new mongoose.Types.ObjectId(match.business)
+
+            const pipeline = [
+                { $match: match },
+                {
+                    $lookup: {
+                        from: Business.collection.name,
+                        localField: 'business',
+                        foreignField: '_id',
+                        as: 'employer',
+                    },
+                },
+                {
+                    $addFields: {
+                        employer_rating: { $ifNull: [{ $arrayElemAt: ['$employer.average_rating', 0] }, 0] },
+                        employer_reviews: { $ifNull: [{ $arrayElemAt: ['$employer.review_count', 0] }, 0] },
+                    },
+                },
+                { $sort: { employer_rating: -1, employer_reviews: -1, createdAt: -1, _id: -1 } },
+            ]
+
+            if (skip !== null && limit !== null) pipeline.push({ $skip: skip }, { $limit: limit })
+            pipeline.push({ $project: { _id: 1 } })
+
+            const ordered_ids = (await Job.aggregate(pipeline)).map((item) => item._id)
+
+            const found = await Job.find({ _id: { $in: ordered_ids } })
+                .select(job_fields)
+                .populate('business', 'name logo')
+                .lean({ virtuals: true })
+
+            const found_by_id = new Map(found.map((job) => [String(job._id), job]))
+            jobs = ordered_ids.map((id) => found_by_id.get(String(id))).filter(Boolean)
+
+        } else {
+
+            const job_query = Job.find(filter)
+                .select(job_fields)
+                .populate('business', 'name logo')
+                .sort(JOB_SORTS[sort] || JOB_SORTS.newest)
+
+            if (sort === 'title') job_query.collation({ locale: 'en', strength: 2 })
+
+            if (skip !== null && limit !== null) {
+                job_query.skip(skip).limit(limit)
+            }
+
+            jobs = await job_query.lean({ virtuals: true })
+
         }
 
-        const [jobs, total] = await Promise.all([
-            job_query.lean({ virtuals: true }),
-            Job.countDocuments(filter),
-        ])
+        const total = await Job.countDocuments(filter)
 
         const job_ids = jobs.map((job) => job._id)
         const applied_job_ids = job_ids.length
