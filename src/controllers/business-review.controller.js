@@ -71,12 +71,12 @@ const buildReviewContext = async (business, user_id) => {
         review_count: business.review_count || 0,
         average_rating: business.average_rating || 0,
         is_owner,
-        can_review: !is_owner,
+        can_review: !is_owner && !my_review,
         my_review,
     }
 }
 
-const upsertReviewForBusiness = async (business, user_id, { rating, comment }) => {
+const createReviewForBusiness = async (business, user_id, { rating, comment }) => {
     if (isBusinessOwner(business, user_id)) {
         const error = new Error('You cannot review your own business.')
         error.status = 403
@@ -86,24 +86,20 @@ const upsertReviewForBusiness = async (business, user_id, { rating, comment }) =
     const existing = await BusinessReview.findOne({
         business: business._id,
         user: user_id,
-    })
-
-    let review
-    let created = false
+    }).select('_id')
 
     if (existing) {
-        existing.rating = rating
-        existing.comment = comment
-        review = await existing.save()
-    } else {
-        review = await BusinessReview.create({
-            business: business._id,
-            user: user_id,
-            rating,
-            comment,
-        })
-        created = true
+        const error = new Error('You have already reviewed this business.')
+        error.status = 409
+        throw error
     }
+
+    const review = await BusinessReview.create({
+        business: business._id,
+        user: user_id,
+        rating,
+        comment,
+    })
 
     const stats = await refreshBusinessReviewStats(business._id)
 
@@ -113,7 +109,6 @@ const upsertReviewForBusiness = async (business, user_id, { rating, comment }) =
     })
 
     return {
-        created,
         stats,
         review: mapReview(review.toObject({ virtuals: true })),
     }
@@ -155,7 +150,7 @@ export const getReviewContextByBusinessId = async (req, res, next) => {
     }
 }
 
-export const upsertBusinessReviewById = async (req, res, next) => {
+export const createBusinessReviewById = async (req, res, next) => {
     try {
         const { params, body, decoded } = req
         const { rating, comment } = parseReviewBody(body)
@@ -168,11 +163,11 @@ export const upsertBusinessReviewById = async (req, res, next) => {
             })
         }
 
-        const result = await upsertReviewForBusiness(business, decoded.id, { rating, comment })
+        const result = await createReviewForBusiness(business, decoded.id, { rating, comment })
 
-        return res.status(result.created ? 201 : 200).json({
+        return res.status(201).json({
             success: true,
-            message: result.created ? 'Review submitted successfully.' : 'Review updated successfully.',
+            message: 'Review submitted successfully.',
             data: {
                 review: result.review,
                 ...result.stats,
@@ -193,7 +188,44 @@ export const upsertBusinessReviewById = async (req, res, next) => {
             })
         }
 
-        logger.error(`Upsert Business Review By Id Error: ${error.message}`)
+        logger.error(`Create Business Review Error: ${error.message}`)
+        next(error)
+    }
+}
+
+export const deleteBusinessReviewById = async (req, res, next) => {
+    try {
+        const { params, decoded } = req
+        const business = await getBusinessByIdentifier(params.id)
+
+        if (!business) {
+            return res.status(404).json({
+                success: false,
+                message: 'Business not found.',
+            })
+        }
+
+        const review = await BusinessReview.findOneAndDelete({
+            business: business._id,
+            user: decoded.id,
+        })
+
+        if (!review) {
+            return res.status(404).json({
+                success: false,
+                message: 'Review not found.',
+            })
+        }
+
+        const stats = await refreshBusinessReviewStats(business._id)
+
+        return res.status(200).json({
+            success: true,
+            message: 'Review deleted successfully.',
+            data: stats,
+        })
+    } catch (error) {
+        logger.error(`Delete Business Review Error: ${error.message}`)
         next(error)
     }
 }
