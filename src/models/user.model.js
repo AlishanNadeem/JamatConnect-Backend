@@ -4,7 +4,7 @@ import mongooseLeanVirtuals from 'mongoose-lean-virtuals'
 import { encryptData } from '../helpers/encryption.js'
 import { generateReferralCode, getReferralLink } from '../helpers/referral.js'
 import referral_schema from '../schemas/refferal.schema.js'
-import { AUTH_TYPES, DUMMY_USER_IMAGE_PATH, ENUM_AUTH_TYPES, ENUM_ROLES, getMediaUrl, ROLES } from '../utils/index.js'
+import { AUTH_TYPES, ENUM_AUTH_TYPES, ENUM_ROLES, getMediaUrl, ROLES } from '../utils/index.js'
 
 dotenv.config()
 
@@ -26,9 +26,10 @@ const user_schema = mongoose.Schema({
             return this.auth_provider === AUTH_TYPES.EMAIL
         }
     },
+    // No placeholder image: the app shows the user's initials when this is empty.
     image: {
         type: String,
-        default: DUMMY_USER_IMAGE_PATH
+        default: null
     },
     country_code: {
         type: String,

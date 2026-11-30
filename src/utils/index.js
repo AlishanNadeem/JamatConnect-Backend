@@ -64,6 +64,7 @@ export const buildDateRangeQuery = (from_date, to_date) => {
 
 }
 
+// Legacy placeholder path; new users get no image. Kept so old records are treated as "no image".
 export const DUMMY_USER_IMAGE_PATH = "uploads/user/dummy.jpg"
 
 export const ROLES = {
@@ -223,7 +224,8 @@ export const ENUM_REDEMPTION_STATUS = Object.values(REDEMPTION_STATUS)
 
 export const getMediaUrl = (path) => {
 
-    if (!path) return null
+    // Older users still have the legacy placeholder saved; treat it as "no image" so the app shows initials.
+    if (!path || path === DUMMY_USER_IMAGE_PATH) return null
 
     const normalized_path = path.replace(/\\/g, '/')
 
