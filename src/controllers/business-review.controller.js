@@ -1,6 +1,5 @@
 import logger from '../config/logger.js'
 import { buildPaginationResponse, getPagination } from '../helpers/pagination.js'
-import { generateReviewToken, getReviewLink, normalizeReviewToken } from '../helpers/review.js'
 import Business from '../models/business.model.js'
 import BusinessReview from '../models/business-review.model.js'
 import { getBusinessByIdentifier, isBusinessOwner } from '../services/business.service.js'
@@ -40,202 +39,153 @@ const refreshBusinessReviewStats = async (business_id) => {
     return { review_count, average_rating }
 }
 
-const ensureReviewToken = async (business) => {
-    if (business.review_token) return business.review_token
+const isReviewableBusiness = (business) => (
+    Boolean(business)
+    && business.status === BUSINESS_STATUS.APPROVED
+    && business.active
+)
 
-    let token = generateReviewToken()
-    let attempts = 0
+const buildReviewContext = async (business, user_id) => {
+    const is_owner = isBusinessOwner(business, user_id)
+    let my_review = null
 
-    while (attempts < 5) {
-        const exists = await Business.exists({ review_token: token })
-        if (!exists) break
-        token = generateReviewToken()
-        attempts += 1
-    }
+    if (!is_owner) {
+        const existing = await BusinessReview.findOne({
+            business: business._id,
+            user: user_id,
+        }).lean()
 
-    business.review_token = token
-    await business.save()
-    return token
-}
-
-export const getBusinessReviewQr = async (req, res, next) => {
-    try {
-        const { params, decoded } = req
-        const { id } = params
-
-        const business = await Business.findById(id)
-
-        if (!business) {
-            return res.status(404).json({
-                success: false,
-                message: 'Business not found.',
-            })
-        }
-
-        if (!isBusinessOwner(business, decoded.id)) {
-            return res.status(403).json({
-                success: false,
-                message: 'Unauthorized.',
-            })
-        }
-
-        const review_token = await ensureReviewToken(business)
-        const review_url = getReviewLink(review_token)
-
-        return res.status(200).json({
-            success: true,
-            message: 'Review QR fetched successfully.',
-            data: {
-                business_id: String(business._id),
-                business_name: business.name,
-                review_token,
-                review_url,
-            },
-        })
-    } catch (error) {
-        logger.error(`Get Business Review QR Error: ${error.message}`)
-        next(error)
-    }
-}
-
-export const getReviewContextByToken = async (req, res, next) => {
-    try {
-        const { params, decoded } = req
-        const review_token = normalizeReviewToken(params.token)
-
-        if (!review_token) {
-            return res.status(400).json({
-                success: false,
-                message: 'Invalid review link.',
-            })
-        }
-
-        const business = await Business.findOne({ review_token })
-            .select('name logo status active user review_count average_rating')
-            .lean({ virtuals: true })
-
-        if (!business || business.status !== BUSINESS_STATUS.APPROVED || !business.active) {
-            return res.status(404).json({
-                success: false,
-                message: 'Business not found.',
-            })
-        }
-
-        const is_owner = isBusinessOwner(business, decoded.id)
-        let my_review = null
-
-        if (!is_owner) {
-            const existing = await BusinessReview.findOne({
-                business: business._id,
-                user: decoded.id,
-            }).lean()
-
-            if (existing) {
-                my_review = {
-                    id: String(existing._id),
-                    rating: existing.rating,
-                    comment: existing.comment || '',
-                }
+        if (existing) {
+            my_review = {
+                id: String(existing._id),
+                rating: existing.rating,
+                comment: existing.comment || '',
             }
+        }
+    }
+
+    return {
+        business_id: String(business._id),
+        business_name: business.name,
+        logo_url: business.logo_url || null,
+        review_count: business.review_count || 0,
+        average_rating: business.average_rating || 0,
+        is_owner,
+        can_review: !is_owner,
+        my_review,
+    }
+}
+
+const upsertReviewForBusiness = async (business, user_id, { rating, comment }) => {
+    if (isBusinessOwner(business, user_id)) {
+        const error = new Error('You cannot review your own business.')
+        error.status = 403
+        throw error
+    }
+
+    const existing = await BusinessReview.findOne({
+        business: business._id,
+        user: user_id,
+    })
+
+    let review
+    let created = false
+
+    if (existing) {
+        existing.rating = rating
+        existing.comment = comment
+        review = await existing.save()
+    } else {
+        review = await BusinessReview.create({
+            business: business._id,
+            user: user_id,
+            rating,
+            comment,
+        })
+        created = true
+    }
+
+    const stats = await refreshBusinessReviewStats(business._id)
+
+    await review.populate({
+        path: 'user',
+        select: 'name image',
+    })
+
+    return {
+        created,
+        stats,
+        review: mapReview(review.toObject({ virtuals: true })),
+    }
+}
+
+const parseReviewBody = (body) => {
+    const rating = Number(body.rating)
+    const comment = typeof body.comment === 'string' ? body.comment.trim() : ''
+
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+        const error = new Error('Rating must be a whole number between 1 and 5.')
+        error.status = 400
+        throw error
+    }
+
+    return { rating, comment }
+}
+
+export const getReviewContextByBusinessId = async (req, res, next) => {
+    try {
+        const { params, decoded } = req
+        const business = await getBusinessByIdentifier(params.id)
+
+        if (!isReviewableBusiness(business)) {
+            return res.status(404).json({
+                success: false,
+                message: 'Business not found.',
+            })
         }
 
         return res.status(200).json({
             success: true,
             message: 'Review context fetched successfully.',
-            data: {
-                business_id: String(business._id),
-                business_name: business.name,
-                logo_url: business.logo_url || null,
-                review_count: business.review_count || 0,
-                average_rating: business.average_rating || 0,
-                is_owner,
-                can_review: !is_owner,
-                my_review,
-            },
+            data: await buildReviewContext(business, decoded.id),
         })
     } catch (error) {
-        logger.error(`Get Review Context Error: ${error.message}`)
+        logger.error(`Get Review Context By Business Error: ${error.message}`)
         next(error)
     }
 }
 
-export const upsertBusinessReview = async (req, res, next) => {
+export const upsertBusinessReviewById = async (req, res, next) => {
     try {
         const { params, body, decoded } = req
-        const review_token = normalizeReviewToken(params.token)
-        const rating = Number(body.rating)
-        const comment = typeof body.comment === 'string' ? body.comment.trim() : ''
+        const { rating, comment } = parseReviewBody(body)
+        const business = await getBusinessByIdentifier(params.id, { lean: false })
 
-        if (!review_token) {
-            return res.status(400).json({
-                success: false,
-                message: 'Invalid review link.',
-            })
-        }
-
-        if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-            return res.status(400).json({
-                success: false,
-                message: 'Rating must be a whole number between 1 and 5.',
-            })
-        }
-
-        const business = await Business.findOne({ review_token })
-
-        if (!business || business.status !== BUSINESS_STATUS.APPROVED || !business.active) {
+        if (!isReviewableBusiness(business)) {
             return res.status(404).json({
                 success: false,
                 message: 'Business not found.',
             })
         }
 
-        if (isBusinessOwner(business, decoded.id)) {
-            return res.status(403).json({
-                success: false,
-                message: 'You cannot review your own business.',
-            })
-        }
+        const result = await upsertReviewForBusiness(business, decoded.id, { rating, comment })
 
-        const existing = await BusinessReview.findOne({
-            business: business._id,
-            user: decoded.id,
-        })
-
-        let review
-        let created = false
-
-        if (existing) {
-            existing.rating = rating
-            existing.comment = comment
-            review = await existing.save()
-        } else {
-            review = await BusinessReview.create({
-                business: business._id,
-                user: decoded.id,
-                rating,
-                comment,
-            })
-            created = true
-        }
-
-        const stats = await refreshBusinessReviewStats(business._id)
-
-        await review.populate({
-            path: 'user',
-            select: 'name image',
-        })
-
-        const review_object = review.toObject({ virtuals: true })
-
-        return res.status(created ? 201 : 200).json({
+        return res.status(result.created ? 201 : 200).json({
             success: true,
-            message: created ? 'Review submitted successfully.' : 'Review updated successfully.',
+            message: result.created ? 'Review submitted successfully.' : 'Review updated successfully.',
             data: {
-                review: mapReview(review_object),
-                ...stats,
+                review: result.review,
+                ...result.stats,
             },
         })
     } catch (error) {
+        if (error?.status) {
+            return res.status(error.status).json({
+                success: false,
+                message: error.message,
+            })
+        }
+
         if (error?.code === 11000) {
             return res.status(409).json({
                 success: false,
@@ -243,7 +193,7 @@ export const upsertBusinessReview = async (req, res, next) => {
             })
         }
 
-        logger.error(`Upsert Business Review Error: ${error.message}`)
+        logger.error(`Upsert Business Review By Id Error: ${error.message}`)
         next(error)
     }
 }

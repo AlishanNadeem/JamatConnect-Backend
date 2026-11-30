@@ -13,7 +13,7 @@ import {
     toggleBusinessActive,
     updateBusiness,
 } from '../controllers/business.controller.js'
-import { getBusinessReviewQr, getBusinessReviews, getReviewContextByToken, upsertBusinessReview } from '../controllers/business-review.controller.js'
+import { getBusinessReviews, getReviewContextByBusinessId, upsertBusinessReviewById } from '../controllers/business-review.controller.js'
 import {
     CREATE_BUSINESS_VALIDATOR,
     REJECT_BUSINESS_VALIDATOR,
@@ -49,11 +49,9 @@ router.get('/get/:id', OptionalAuthVerifier, getBusinessById)
 
 router.get('/reviews/:id', OptionalAuthVerifier, getBusinessReviews)
 
-router.get('/review-qr/:id', AuthVerifier, RestrictAccess([ROLES.USER]), getBusinessReviewQr)
+router.get('/review-context/:id', AuthVerifier, RestrictAccess([ROLES.USER]), getReviewContextByBusinessId)
 
-router.get('/review-context/:token', AuthVerifier, RestrictAccess([ROLES.USER]), getReviewContextByToken)
-
-router.post('/review/:token', AuthVerifier, RestrictAccess([ROLES.USER]), validator(UPSERT_BUSINESS_REVIEW_VALIDATOR), upsertBusinessReview)
+router.post('/review/:id', AuthVerifier, RestrictAccess([ROLES.USER]), validator(UPSERT_BUSINESS_REVIEW_VALIDATOR), upsertBusinessReviewById)
 
 router.post('/view/:id', AuthVerifier, RestrictAccess([ROLES.USER]), recordBusinessView)
 

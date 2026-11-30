@@ -1,7 +1,6 @@
 import logger from '../config/logger.js'
 import { removeFiles } from '../helpers/folder.js'
 import { buildPaginationResponse, getPagination } from '../helpers/pagination.js'
-import { generateReviewToken } from '../helpers/review.js'
 import Business from '../models/business.model.js'
 import BusinessCategory from '../models/business-category.model.js'
 import BusinessReview from '../models/business-review.model.js'
@@ -16,7 +15,6 @@ const formatBusinessForAdmin = (business) => {
     if (!business) return business
 
     const data = { ...business }
-    delete data.review_token
 
     if (data.user && typeof data.user === 'object') {
         data.user = {
@@ -95,7 +93,6 @@ export const createBusiness = async (req, res, next) => {
             rejection_reason: null,
             approved_at: null,
             approved_by: null,
-            review_token: generateReviewToken(),
         })
 
         await business.save()
@@ -170,7 +167,6 @@ export const getBusinesses = async (req, res, next) => {
 
         const business_query = is_admin
             ? Business.find(filter)
-                .select('-review_token')
                 .populate({
                     path: 'user',
                     select: 'name email image phone dialing_code',
@@ -282,9 +278,6 @@ export const getBusinessById = async (req, res, next) => {
         }
 
         const response_data = { ...business }
-
-        // Never expose review token on public/detail payloads
-        delete response_data.review_token
 
         if (include_jobs) {
 
@@ -612,7 +605,6 @@ export const getBusinessRequests = async (req, res, next) => {
 
         const [businesses, total] = await Promise.all([
             Business.find(filter)
-                .select('-review_token')
                 .populate({
                     path: 'user',
                     select: 'name email image phone dialing_code',
@@ -645,7 +637,6 @@ export const getBusinessRequestById = async (req, res, next) => {
         const { id } = params
 
         const business = await Business.findById(id)
-            .select('-review_token')
             .populate({
                 path: 'user',
                 select: 'name email image phone dialing_code country_code',
@@ -706,7 +697,6 @@ export const approveBusiness = async (req, res, next) => {
         await business.save()
 
         const data = await Business.findById(business._id)
-            .select('-review_token')
             .populate({
                 path: 'user',
                 select: 'name email image phone dialing_code country_code',
@@ -790,7 +780,6 @@ export const rejectBusiness = async (req, res, next) => {
         await business.save()
 
         const data = await Business.findById(business._id)
-            .select('-review_token')
             .populate({
                 path: 'user',
                 select: 'name email image phone dialing_code country_code',
