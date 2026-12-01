@@ -538,6 +538,47 @@ export const APPLY_JOB_VALIDATOR = Joi.object({
     }),
 })
 
+export const CREATE_SERVICE_VALIDATOR = Joi.object({
+    business: Joi.string().required().messages({
+        'any.required': 'Business is required.',
+        'string.empty': 'Business cannot be empty.',
+    }),
+    name: Joi.string().min(2).max(100).required().messages({
+        'any.required': 'Service name is required.',
+        'string.empty': 'Service name cannot be empty.',
+        'string.min': 'Service name must be at least 2 characters long.',
+        'string.max': 'Service name cannot exceed 100 characters.',
+    }),
+    description: Joi.string().min(10).max(1000).required().messages({
+        'any.required': 'Description is required.',
+        'string.empty': 'Description cannot be empty.',
+        'string.min': 'Description must be at least 10 characters long.',
+        'string.max': 'Description cannot exceed 1000 characters.',
+    }),
+    price: Joi.number().min(0).required().messages({
+        'any.required': 'Price is required.',
+        'number.base': 'Price must be a number.',
+        'number.min': 'Price cannot be negative.',
+    }),
+})
+
+export const UPDATE_SERVICE_VALIDATOR = Joi.object({
+    name: Joi.string().min(2).max(100).optional().messages({
+        'string.empty': 'Service name cannot be empty.',
+        'string.min': 'Service name must be at least 2 characters long.',
+        'string.max': 'Service name cannot exceed 100 characters.',
+    }),
+    description: Joi.string().min(10).max(1000).optional().messages({
+        'string.empty': 'Description cannot be empty.',
+        'string.min': 'Description must be at least 10 characters long.',
+        'string.max': 'Description cannot exceed 1000 characters.',
+    }),
+    price: Joi.number().min(0).optional().messages({
+        'number.base': 'Price must be a number.',
+        'number.min': 'Price cannot be negative.',
+    }),
+})
+
 export const CREATE_SPECIAL_VALIDATOR = Joi.object({
     business: Joi.string().required().messages({
         'any.required': 'Business is required.',
