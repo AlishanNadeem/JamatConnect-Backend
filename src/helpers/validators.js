@@ -430,6 +430,19 @@ export const CREATE_MARKETPLACE_VALIDATOR = Joi.object({
         'number.base': 'Price must be a number.',
         'number.min': 'Price cannot be negative.',
     }),
+    country_code: Joi.string().required().messages({
+        'any.required': 'Country code is required.',
+        'string.empty': 'Country code cannot be empty.',
+    }),
+    dialing_code: Joi.string().required().messages({
+        'any.required': 'Dialing code is required.',
+        'string.empty': 'Dialing code cannot be empty.',
+    }),
+    phone: Joi.string().required().messages({
+        'any.required': 'Seller phone number is required.',
+        'string.empty': 'Seller phone number cannot be empty.',
+    }),
+    whatsapp_consent: Joi.boolean().truthy('true', '1').falsy('false', '0').default(false),
 })
 
 export const UPDATE_MARKETPLACE_VALIDATOR = Joi.object({
@@ -450,6 +463,16 @@ export const UPDATE_MARKETPLACE_VALIDATOR = Joi.object({
         'number.base': 'Price must be a number.',
         'number.min': 'Price cannot be negative.',
     }),
+    country_code: Joi.string().optional().messages({
+        'string.empty': 'Country code cannot be empty.',
+    }),
+    dialing_code: Joi.string().optional().messages({
+        'string.empty': 'Dialing code cannot be empty.',
+    }),
+    phone: Joi.string().optional().messages({
+        'string.empty': 'Seller phone number cannot be empty.',
+    }),
+    whatsapp_consent: Joi.boolean().truthy('true', '1').falsy('false', '0').optional(),
     is_expired: Joi.boolean().truthy('true', '1').falsy('false', '0').optional(),
     active: Joi.boolean().truthy('true', '1').falsy('false', '0').optional(),
     // JSON array of existing image paths to keep, in order. New uploads are appended after them.

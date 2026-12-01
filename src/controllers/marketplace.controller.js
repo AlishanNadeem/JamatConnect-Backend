@@ -40,6 +40,10 @@ export const createMarketplace = async (req, res, next) => {
             description,
             category,
             price,
+            country_code,
+            dialing_code,
+            phone,
+            whatsapp_consent,
         } = body
 
         if (!uploaded_images.length) {
@@ -73,6 +77,10 @@ export const createMarketplace = async (req, res, next) => {
             description,
             category,
             price,
+            country_code,
+            dialing_code,
+            phone,
+            whatsapp_consent,
             image: uploaded_images[0],
             images: uploaded_images,
         })
@@ -187,7 +195,7 @@ export const getMarketplaceById = async (req, res, next) => {
         const { id } = params
 
         const listing = await Marketplace.findById(id)
-            .populate([{ path: 'category', select: 'name' }, { path: 'user', select: 'name email image phone' }])
+            .populate([{ path: 'category', select: 'name' }, { path: 'user', select: 'name email image country_code dialing_code phone' }])
             .lean({ virtuals: true })
 
         if (!listing) {
@@ -255,6 +263,10 @@ export const updateMarketplace = async (req, res, next) => {
             description,
             category,
             price,
+            country_code,
+            dialing_code,
+            phone,
+            whatsapp_consent,
             is_expired,
             active,
             kept_images,
@@ -265,6 +277,10 @@ export const updateMarketplace = async (req, res, next) => {
         if (name !== undefined) updated_fields.name = name
         if (description !== undefined) updated_fields.description = description
         if (price !== undefined) updated_fields.price = price
+        if (country_code !== undefined) updated_fields.country_code = country_code
+        if (dialing_code !== undefined) updated_fields.dialing_code = dialing_code
+        if (phone !== undefined) updated_fields.phone = phone
+        if (whatsapp_consent !== undefined) updated_fields.whatsapp_consent = whatsapp_consent
 
         if (category !== undefined) {
             

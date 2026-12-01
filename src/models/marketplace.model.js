@@ -39,6 +39,22 @@ const marketplace_schema = mongoose.Schema({
         type: [String],
         default: [],
     },
+    country_code: {
+        type: String,
+        trim: true,
+    },
+    dialing_code: {
+        type: String,
+        trim: true,
+    },
+    phone: {
+        type: String,
+        trim: true,
+    },
+    whatsapp_consent: {
+        type: Boolean,
+        default: false,
+    },
     is_expired: {
         type: Boolean,
         default: false,
