@@ -86,6 +86,11 @@ const user_schema = mongoose.Schema({
         required: true,
         default: true
     },
+    ad_credits: {
+        type: Number,
+        default: 0,
+        min: 0,
+    },
     auth_provider: {
         type: String,
         enum: ENUM_AUTH_TYPES,

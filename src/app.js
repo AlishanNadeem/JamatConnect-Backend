@@ -8,6 +8,7 @@ import { fileURLToPath } from 'url'
 import logger from './config/logger.js'
 import { errorHandler } from './middleware/error.js'
 import requestLogger from './middleware/requestlog.js'
+import { adCreditWebhook } from './controllers/ad-credit.controller.js'
 import routes from './routes/index.js'
 
 dotenv.config()
@@ -20,6 +21,14 @@ app.use(
     })
 )
 app.use(cors({ origin: '*' }))
+
+// Stripe needs the raw body to verify the webhook signature.
+app.post(
+    `/${process.env.APP_NAME}/v1/api/ad-credits/webhook`,
+    express.raw({ type: 'application/json' }),
+    adCreditWebhook,
+)
+
 app.use(express.json())
 app.use(express.urlencoded({ extended: true }))
 app.use(requestLogger)

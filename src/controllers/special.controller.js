@@ -3,8 +3,15 @@ import logger from '../config/logger.js'
 import { buildPaginationResponse, getPagination } from '../helpers/pagination.js'
 import Business from '../models/business.model.js'
 import Redemption from '../models/redemption.model.js'
+import AdCreditTransaction from '../models/adCreditTransaction.model.js'
 import Special from '../models/special.model.js'
 import { isBusinessOwner } from '../services/business.service.js'
+import {
+    AD_CREDITS_REQUIRED,
+    creditsRequiredResponse,
+    refundAdCredit,
+    spendAdCredit,
+} from '../services/ad-credit.service.js'
 import { isSpecialOwner } from '../services/special.service.js'
 import {
     BUSINESS_STATUS,
@@ -60,27 +67,59 @@ export const createSpecial = async (req, res, next) => {
             })
         }
 
-        const existing_active = await Special.exists({
+        const active_count = await Special.countDocuments({
             business,
             ...activeSpecialFilter(),
         })
 
-        if (existing_active) {
-            return res.status(400).json({
-                success: false,
-                message: 'This business already has an active special. Deactivate or wait for it to expire before posting another.',
+        const needs_credit = active_count >= 1 && !isAdmin(decoded?.role)
+        let charged = false
+        let charge = null
+
+        if (needs_credit) {
+            try {
+                charge = await spendAdCredit({
+                    user_id: business_doc.user,
+                    business_id: business,
+                })
+                charged = true
+            } catch (error) {
+                if (error.code === AD_CREDITS_REQUIRED) {
+                    return creditsRequiredResponse(res)
+                }
+                throw error
+            }
+        }
+
+        let special
+
+        try {
+            special = new Special({
+                business,
+                title,
+                description,
+                discount,
+                expires_at: getSpecialExpiryDate(),
+            })
+
+            await special.save()
+        } catch (error) {
+            if (charged) {
+                await refundAdCredit({
+                    user_id: business_doc.user,
+                    business_id: business,
+                    note: 'Returned because posting the special failed',
+                })
+            }
+            throw error
+        }
+
+        if (charge?.transaction_id) {
+            await AdCreditTransaction.findByIdAndUpdate(charge.transaction_id, {
+                special: special._id,
             })
         }
 
-        let special = new Special({
-            business,
-            title,
-            description,
-            discount,
-            expires_at: getSpecialExpiryDate(),
-        })
-
-        await special.save()
         special = await Special.findById(special._id)
             .populate(populateBusiness)
             .lean({ virtuals: true })
@@ -382,24 +421,50 @@ export const toggleSpecialActive = async (req, res, next) => {
             })
         }
 
-        // Turning on: only one live special per business at a time.
+        const business_id = special.business._id || special.business
+        const owner_id = special.business.user?._id || special.business.user
+        let charged = false
+
+        // Turning on while another special is live spends 1 ad credit.
+        // The first concurrent special stays free. Deactivating does not refund.
         if (!special.is_active) {
-            const existing_active = await Special.exists({
-                business: special.business._id || special.business,
+            const active_count = await Special.countDocuments({
+                business: business_id,
                 _id: { $ne: special._id },
                 ...activeSpecialFilter(),
             })
 
-            if (existing_active) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'This business already has an active special. Deactivate it before activating another.',
-                })
+            if (active_count >= 1 && !isAdmin(decoded?.role)) {
+                try {
+                    await spendAdCredit({
+                        user_id: owner_id,
+                        business_id,
+                        special_id: special._id,
+                    })
+                    charged = true
+                } catch (error) {
+                    if (error.code === AD_CREDITS_REQUIRED) {
+                        return creditsRequiredResponse(res)
+                    }
+                    throw error
+                }
             }
         }
 
         special.is_active = !special.is_active
-        await special.save()
+
+        try {
+            await special.save()
+        } catch (error) {
+            if (charged) {
+                await refundAdCredit({
+                    user_id: owner_id,
+                    business_id,
+                    note: 'Returned because activating the special failed',
+                })
+            }
+            throw error
+        }
 
         const updated = await Special.findById(id)
             .populate(populateBusiness)

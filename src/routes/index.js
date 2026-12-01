@@ -17,6 +17,7 @@ import special_routes from './special.route.js'
 import service_routes from './service.route.js'
 import billboard_routes from './billboard.route.js'
 import file_routes from './file.route.js'
+import ad_credit_routes from './ad-credit.route.js'
 
 router.use('/auth', auth_routes)
 router.use('/user', user_routes)
@@ -33,5 +34,6 @@ router.use('/special', special_routes)
 router.use('/service', service_routes)
 router.use('/billboard', billboard_routes)
 router.use('/file', file_routes)
+router.use('/ad-credits', ad_credit_routes)
 
 export default router
