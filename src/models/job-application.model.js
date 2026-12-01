@@ -22,6 +22,13 @@ const job_application_schema = mongoose.Schema({
         type: resume_schema,
         default: null,
     },
+    // Optional note the applicant can leave for the employer when applying.
+    message: {
+        type: String,
+        trim: true,
+        maxlength: 1000,
+        default: null,
+    },
 }, {
     id: false,
     timestamps: true,

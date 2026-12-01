@@ -11,7 +11,7 @@ import {
     getMyJobs,
     updateJob,
 } from '../controllers/job.controller.js'
-import { CREATE_JOB_VALIDATOR, UPDATE_JOB_VALIDATOR } from '../helpers/validators.js'
+import { APPLY_JOB_VALIDATOR, CREATE_JOB_VALIDATOR, UPDATE_JOB_VALIDATOR } from '../helpers/validators.js'
 import { AuthVerifier, OptionalAuthVerifier, RestrictAccess } from '../middleware/auth.middleware.js'
 import validator from '../middleware/validator.js'
 import { ROLES } from '../utils/index.js'
@@ -30,7 +30,7 @@ router.get('/application/:id/resume-link', AuthVerifier, getApplicationResumeLin
 
 router.post('/create', AuthVerifier, RestrictAccess([ROLES.USER]), validator(CREATE_JOB_VALIDATOR), createJob)
 
-router.post('/apply/:id', AuthVerifier, RestrictAccess([ROLES.USER]), applyToJob)
+router.post('/apply/:id', AuthVerifier, RestrictAccess([ROLES.USER]), validator(APPLY_JOB_VALIDATOR, { optional: true }), applyToJob)
 
 router.patch('/update/:id', AuthVerifier, validator(UPDATE_JOB_VALIDATOR, { optional: true }), updateJob)
 

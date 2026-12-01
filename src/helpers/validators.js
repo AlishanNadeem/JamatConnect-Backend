@@ -532,6 +532,12 @@ export const UPDATE_JOB_VALIDATOR = Joi.object({
     }),
 })
 
+export const APPLY_JOB_VALIDATOR = Joi.object({
+    message: Joi.string().trim().max(1000).allow('', null).optional().messages({
+        'string.max': 'Message cannot exceed 1000 characters.',
+    }),
+})
+
 export const CREATE_SPECIAL_VALIDATOR = Joi.object({
     business: Joi.string().required().messages({
         'any.required': 'Business is required.',

@@ -554,8 +554,9 @@ export const deleteJob = async (req, res, next) => {
 export const applyToJob = async (req, res, next) => {
     try {
 
-        const { params, decoded } = req
+        const { params, body, decoded } = req
         const { id } = params
+        const message = typeof body?.message === 'string' ? body.message.trim() : ''
 
         const job = await Job.findById(id).populate('business', 'user name status active')
 
@@ -604,6 +605,7 @@ export const applyToJob = async (req, res, next) => {
             business: job.business._id,
             applicant: decoded.id,
             resume: applicant?.resume?.path ? applicant.resume : null,
+            message: message || null,
         })
 
         sendPushToUser({
@@ -662,7 +664,7 @@ export const getJobApplications = async (req, res, next) => {
         }
 
         const applications = await JobApplication.find({ job: id })
-            .select('applicant resume createdAt')
+            .select('applicant resume message createdAt')
             .populate('applicant', 'name email image phone dialing_code country_code')
             .sort({ createdAt: -1 })
             .lean({ virtuals: true })
