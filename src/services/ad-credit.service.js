@@ -1,6 +1,4 @@
-import mongoose from 'mongoose'
 import Stripe from 'stripe'
-import logger from '../config/logger.js'
 import AdCreditPurchase, { AD_CREDIT_PURCHASE_STATUS } from '../models/adCreditPurchase.model.js'
 import AdCreditTransaction from '../models/adCreditTransaction.model.js'
 import User from '../models/user.model.js'
@@ -36,36 +34,6 @@ export const getStripe = () => {
     return stripe_client
 }
 
-const withSession = (session, options = {}) => (
-    session ? { ...options, session } : options
-)
-
-const isTransactionUnsupported = (error) => (
-    /replica set|Transaction numbers are only allowed/i.test(String(error?.message || ''))
-)
-
-export const runInTransaction = async (work) => {
-    const session = await mongoose.startSession()
-
-    try {
-        session.startTransaction()
-        const result = await work(session)
-        await session.commitTransaction()
-        return result
-    } catch (error) {
-        await session.abortTransaction().catch(() => {})
-
-        if (isTransactionUnsupported(error)) {
-            logger.warn('Mongo transactions unavailable; applying ad credits without a session.')
-            return work(null)
-        }
-
-        throw error
-    } finally {
-        session.endSession()
-    }
-}
-
 export const applyAdCreditPurchase = async (payment_intent) => {
     const payment_intent_id = payment_intent?.id
     const quantity = Number(payment_intent?.metadata?.quantity)
@@ -85,52 +53,51 @@ export const applyAdCreditPurchase = async (payment_intent) => {
         }
     }
 
-    return runInTransaction(async (session) => {
-        const claimed = await AdCreditPurchase.findOneAndUpdate(
-            {
-                stripe_payment_intent_id: payment_intent_id,
-                status: AD_CREDIT_PURCHASE_STATUS.PENDING,
-            },
-            {
-                $set: {
-                    status: AD_CREDIT_PURCHASE_STATUS.SUCCEEDED,
-                    amount_cents: payment_intent.amount,
-                    currency: payment_intent.currency,
-                    quantity,
-                    user: user_id,
-                },
-            },
-            withSession(session, { new: true }),
-        )
-
-        if (!claimed) {
-            const user = await User.findById(user_id).select('ad_credits')
-            return {
-                ad_credits: user?.ad_credits ?? 0,
-                already_applied: true,
-            }
-        }
-
-        const user = await User.findByIdAndUpdate(
-            user_id,
-            { $inc: { ad_credits: quantity } },
-            withSession(session, { new: true }),
-        )
-
-        await AdCreditTransaction.create([{
-            user: user_id,
-            type: 'purchase',
-            amount: quantity,
-            balance_after: user.ad_credits,
+    // Atomic claim: only one confirm/webhook caller credits the account.
+    const claimed = await AdCreditPurchase.findOneAndUpdate(
+        {
             stripe_payment_intent_id: payment_intent_id,
-            note: `Purchased ${quantity} ad credit${quantity === 1 ? '' : 's'}`,
-        }], withSession(session))
+            status: AD_CREDIT_PURCHASE_STATUS.PENDING,
+        },
+        {
+            $set: {
+                status: AD_CREDIT_PURCHASE_STATUS.SUCCEEDED,
+                amount_cents: payment_intent.amount,
+                currency: payment_intent.currency,
+                quantity,
+                user: user_id,
+            },
+        },
+        { new: true },
+    )
 
+    if (!claimed) {
+        const user = await User.findById(user_id).select('ad_credits')
         return {
-            ad_credits: user.ad_credits,
-            already_applied: false,
+            ad_credits: user?.ad_credits ?? 0,
+            already_applied: true,
         }
+    }
+
+    const user = await User.findByIdAndUpdate(
+        user_id,
+        { $inc: { ad_credits: quantity } },
+        { new: true },
+    )
+
+    await AdCreditTransaction.create({
+        user: user_id,
+        type: 'purchase',
+        amount: quantity,
+        balance_after: user.ad_credits,
+        stripe_payment_intent_id: payment_intent_id,
+        note: `Purchased ${quantity} ad credit${quantity === 1 ? '' : 's'}`,
     })
+
+    return {
+        ad_credits: user.ad_credits,
+        already_applied: false,
+    }
 }
 
 export const markAdCreditPurchaseFailed = async (payment_intent_id) => {
@@ -146,35 +113,34 @@ export const markAdCreditPurchaseFailed = async (payment_intent_id) => {
 }
 
 export const spendAdCredit = async ({ user_id, business_id, special_id = null }) => {
-    return runInTransaction(async (session) => {
-        const user = await User.findOneAndUpdate(
-            { _id: user_id, ad_credits: { $gte: 1 } },
-            { $inc: { ad_credits: -1 } },
-            withSession(session, { new: true }),
-        )
+    // Atomic debit avoids multi-doc transaction write conflicts on Atlas.
+    const user = await User.findOneAndUpdate(
+        { _id: user_id, ad_credits: { $gte: 1 } },
+        { $inc: { ad_credits: -1 } },
+        { new: true },
+    )
 
-        if (!user) {
-            const error = new Error('You need 1 ad credit to post another special while one is already live.')
-            error.code = AD_CREDITS_REQUIRED
-            error.status = 400
-            throw error
-        }
+    if (!user) {
+        const error = new Error('You need 1 ad credit to post another special while one is already live.')
+        error.code = AD_CREDITS_REQUIRED
+        error.status = 400
+        throw error
+    }
 
-        const [transaction] = await AdCreditTransaction.create([{
-            user: user_id,
-            type: 'spend',
-            amount: -1,
-            balance_after: user.ad_credits,
-            special: special_id,
-            business: business_id,
-            note: 'Posted an extra special',
-        }], withSession(session))
-
-        return {
-            ad_credits: user.ad_credits,
-            transaction_id: transaction._id,
-        }
+    const transaction = await AdCreditTransaction.create({
+        user: user_id,
+        type: 'spend',
+        amount: -1,
+        balance_after: user.ad_credits,
+        special: special_id,
+        business: business_id,
+        note: 'Posted an extra special',
     })
+
+    return {
+        ad_credits: user.ad_credits,
+        transaction_id: transaction._id,
+    }
 }
 
 export const refundAdCredit = async ({ user_id, business_id = null, note }) => {
