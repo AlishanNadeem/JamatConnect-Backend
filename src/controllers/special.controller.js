@@ -60,6 +60,18 @@ export const createSpecial = async (req, res, next) => {
             })
         }
 
+        const existing_active = await Special.exists({
+            business,
+            ...activeSpecialFilter(),
+        })
+
+        if (existing_active) {
+            return res.status(400).json({
+                success: false,
+                message: 'This business already has an active special. Deactivate or wait for it to expire before posting another.',
+            })
+        }
+
         let special = new Special({
             business,
             title,
@@ -368,6 +380,22 @@ export const toggleSpecialActive = async (req, res, next) => {
                 success: false,
                 message: 'Expired specials cannot be reactivated.',
             })
+        }
+
+        // Turning on: only one live special per business at a time.
+        if (!special.is_active) {
+            const existing_active = await Special.exists({
+                business: special.business._id || special.business,
+                _id: { $ne: special._id },
+                ...activeSpecialFilter(),
+            })
+
+            if (existing_active) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'This business already has an active special. Deactivate it before activating another.',
+                })
+            }
         }
 
         special.is_active = !special.is_active
