@@ -1,3 +1,4 @@
+import mongoose from 'mongoose'
 import logger from '../config/logger.js'
 import { buildPaginationResponse, getPagination } from '../helpers/pagination.js'
 import Business from '../models/business.model.js'
@@ -7,6 +8,7 @@ import User from '../models/user.model.js'
 import { isBusinessOwner } from '../services/business.service.js'
 import { isJobOwner } from '../services/job.service.js'
 import { sendPushToUser } from '../services/notification.service.js'
+import { createResumeLink, removeResumeIfUnused, toResumeInfo } from '../services/resume.service.js'
 import { BUSINESS_STATUS, isAdmin, NOTIFICATION_TYPES, searchRegex } from '../utils/index.js'
 
 export const createJob = async (req, res, next) => {
@@ -64,20 +66,58 @@ export const createJob = async (req, res, next) => {
     }
 }
 
+// Turns "a,b" or ["a", "b"] into ["a", "b"], dropping empty values.
+const toList = (value) => {
+    if (value === undefined || value === null || value === '') return []
+    const values = Array.isArray(value) ? value : String(value).split(',')
+    return values.map((item) => String(item).trim()).filter(Boolean)
+}
+
+// Sort orders for the member job list (?sort=...). Unknown or missing values use "newest".
+// "top_rated_employers" orders by the job's business rating (see getJobs).
+const JOB_SORTS = {
+    newest: { createdAt: -1 },
+    title: { title: 1, _id: 1 },
+}
+
 export const getJobs = async (req, res, next) => {
     try {
 
         const { query, decoded } = req
-        const { business, employment_type, workplace_type, search } = query
+        const { business, employment_type, workplace_type, search, listed, category, sort } = query
         const { skip, limit, page, page_size } = getPagination(query)
 
         const filter = {
             closed: false,
         }
 
-        if (employment_type) filter.employment_type = employment_type
-        if (workplace_type) filter.workplace_type = workplace_type
-        if (search) filter.title = searchRegex(search)
+        // employment_type, workplace_type and category accept several values, comma separated
+        // (e.g. employment_type=full_time,casual); a job matches if it has any of them.
+        const employment_types = toList(employment_type)
+        const workplace_types = toList(workplace_type)
+        const categories = toList(category)
+
+        if (employment_types.length) filter.employment_type = { $in: employment_types }
+        if (workplace_types.length) filter.workplace_type = { $in: workplace_types }
+        // search matches the job title or the business name (applied below, once the businesses are known)
+        const search_text = typeof search === 'string' ? search.trim() : ''
+
+        // listed = number of days, e.g. 1, 3, 7 or 14: only jobs posted within that window
+        const listed_days = parseInt(listed)
+        if (listed_days > 0) filter.createdAt = { $gte: new Date(Date.now() - listed_days * 24 * 60 * 60 * 1000) }
+
+        // category = business category ids: only jobs from businesses in those categories
+        const category_ids = categories.filter((id) => mongoose.isValidObjectId(id))
+
+        if (categories.length && !category_ids.length) {
+            return res.status(200).json({
+                success: true,
+                message: 'Jobs fetched successfully.',
+                ...buildPaginationResponse([], 0, page, page_size),
+            })
+        }
+
+        const category_filter = category_ids.length ? { category: { $in: category_ids } } : {}
 
         const owned_business_ids = await Business.find({ user: decoded.id }).distinct('_id')
 
@@ -93,7 +133,7 @@ export const getJobs = async (req, res, next) => {
                 })
             }
 
-            const business_exists = await Business.exists({ _id: business, status: BUSINESS_STATUS.APPROVED, active: true })
+            const business_exists = await Business.exists({ _id: business, status: BUSINESS_STATUS.APPROVED, active: true, ...category_filter })
 
             if (!business_exists) {
                 return res.status(200).json({
@@ -111,24 +151,83 @@ export const getJobs = async (req, res, next) => {
                 status: BUSINESS_STATUS.APPROVED,
                 active: true,
                 _id: { $nin: owned_business_ids },
+                ...category_filter,
             }).distinct('_id')
             filter.business = { $in: approved_business_ids }
 
         }
 
-        const job_query = Job.find(filter)
-            .select('title employment_type workplace_type location business createdAt')
-            .populate('business', 'name logo')
-            .sort({ createdAt: -1 })
+        if (search_text) {
+            const search_regex = searchRegex(search_text)
+            const name_matched_business_ids = await Business.find({ name: search_regex }).distinct('_id')
 
-        if (skip !== null && limit !== null) {
-            job_query.skip(skip).limit(limit)
+            filter.$or = [
+                { title: search_regex },
+                { business: { $in: name_matched_business_ids } },
+            ]
         }
 
-        const [jobs, total] = await Promise.all([
-            job_query.lean({ virtuals: true }),
-            Job.countDocuments(filter),
-        ])
+        const job_fields = 'title employment_type workplace_type location business createdAt'
+
+        let jobs
+
+        if (sort === 'top_rated_employers') {
+
+            // Order by the business's rating (then review count, then newest) in the database,
+            // so paging still works, then load the page's jobs in that order.
+            const match = { ...filter }
+            if (typeof match.business === 'string') match.business = new mongoose.Types.ObjectId(match.business)
+
+            const pipeline = [
+                { $match: match },
+                {
+                    $lookup: {
+                        from: Business.collection.name,
+                        localField: 'business',
+                        foreignField: '_id',
+                        as: 'employer',
+                    },
+                },
+                {
+                    $addFields: {
+                        employer_rating: { $ifNull: [{ $arrayElemAt: ['$employer.average_rating', 0] }, 0] },
+                        employer_reviews: { $ifNull: [{ $arrayElemAt: ['$employer.review_count', 0] }, 0] },
+                    },
+                },
+                { $sort: { employer_rating: -1, employer_reviews: -1, createdAt: -1, _id: -1 } },
+            ]
+
+            if (skip !== null && limit !== null) pipeline.push({ $skip: skip }, { $limit: limit })
+            pipeline.push({ $project: { _id: 1 } })
+
+            const ordered_ids = (await Job.aggregate(pipeline)).map((item) => item._id)
+
+            const found = await Job.find({ _id: { $in: ordered_ids } })
+                .select(job_fields)
+                .populate('business', 'name logo')
+                .lean({ virtuals: true })
+
+            const found_by_id = new Map(found.map((job) => [String(job._id), job]))
+            jobs = ordered_ids.map((id) => found_by_id.get(String(id))).filter(Boolean)
+
+        } else {
+
+            const job_query = Job.find(filter)
+                .select(job_fields)
+                .populate('business', 'name logo')
+                .sort(JOB_SORTS[sort] || JOB_SORTS.newest)
+
+            if (sort === 'title') job_query.collation({ locale: 'en', strength: 2 })
+
+            if (skip !== null && limit !== null) {
+                job_query.skip(skip).limit(limit)
+            }
+
+            jobs = await job_query.lean({ virtuals: true })
+
+        }
+
+        const total = await Job.countDocuments(filter)
 
         const job_ids = jobs.map((job) => job._id)
         const applied_job_ids = job_ids.length
@@ -430,10 +529,14 @@ export const deleteJob = async (req, res, next) => {
             })
         }
 
+        const resume_paths = await JobApplication.distinct('resume.path', { job: id })
+
         await Promise.all([
             Job.findByIdAndDelete(id),
             JobApplication.deleteMany({ job: id }),
         ])
+
+        await removeResumeIfUnused(resume_paths)
 
         logger.info(`Job deleted: ${job.title}`)
 
@@ -451,8 +554,9 @@ export const deleteJob = async (req, res, next) => {
 export const applyToJob = async (req, res, next) => {
     try {
 
-        const { params, decoded } = req
+        const { params, body, decoded } = req
         const { id } = params
+        const message = typeof body?.message === 'string' ? body.message.trim() : ''
 
         const job = await Job.findById(id).populate('business', 'user name status active')
 
@@ -493,13 +597,16 @@ export const applyToJob = async (req, res, next) => {
             })
         }
 
+        const applicant = await User.findById(decoded.id).select('name resume').lean()
+
+        // Snapshot the current resume (if any). Replacing it later on the profile won't change what this business sees.
         const application = await JobApplication.create({
             job: id,
             business: job.business._id,
             applicant: decoded.id,
+            resume: applicant?.resume?.path ? applicant.resume : null,
+            message: message || null,
         })
-
-        const applicant = await User.findById(decoded.id).select('name').lean()
 
         sendPushToUser({
             user_id: job.business.user,
@@ -518,7 +625,7 @@ export const applyToJob = async (req, res, next) => {
         return res.status(201).json({
             success: true,
             message: 'Applied to job successfully.',
-            data: application.toObject(),
+            data: { ...application.toObject(), resume: toResumeInfo(application.resume) },
         })
 
     } catch (error) {
@@ -557,7 +664,7 @@ export const getJobApplications = async (req, res, next) => {
         }
 
         const applications = await JobApplication.find({ job: id })
-            .select('applicant createdAt')
+            .select('applicant resume message createdAt')
             .populate('applicant', 'name email image phone dialing_code country_code')
             .sort({ createdAt: -1 })
             .lean({ virtuals: true })
@@ -565,11 +672,62 @@ export const getJobApplications = async (req, res, next) => {
         return res.status(200).json({
             success: true,
             message: 'Job applications fetched successfully.',
-            data: applications,
+            data: applications.map((application) => ({
+                ...application,
+                resume: toResumeInfo(application.resume),
+            })),
         })
 
     } catch (error) {
         logger.error(`Get Job Applications Error: ${error.message}`)
+        next(error)
+    }
+}
+
+export const getApplicationResumeLink = async (req, res, next) => {
+    try {
+
+        const { params, decoded } = req
+        const { id } = params
+
+        const application = await JobApplication.findById(id)
+            .select('job applicant resume')
+            .populate({ path: 'job', select: 'business', populate: { path: 'business', select: 'user' } })
+            .lean()
+
+        if (!application) {
+            return res.status(404).json({
+                success: false,
+                message: 'Application not found.',
+            })
+        }
+
+        // Only the business that received the application, the applicant, or an admin.
+        const is_applicant = String(application.applicant) === String(decoded.id)
+        const is_employer = application.job && isJobOwner(application.job, decoded.id)
+
+        if (!is_employer && !is_applicant && !isAdmin(decoded?.role)) {
+            return res.status(403).json({
+                success: false,
+                message: 'Unauthorized.',
+            })
+        }
+
+        if (!application.resume?.path) {
+            return res.status(404).json({
+                success: false,
+                message: 'No resume was attached to this application.',
+            })
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'Resume link generated successfully.',
+            data: { url: createResumeLink(application.resume) },
+        })
+
+    } catch (error) {
+        logger.error(`Get Application Resume Link Error: ${error.message}`)
         next(error)
     }
 }

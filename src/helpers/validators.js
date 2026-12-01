@@ -280,6 +280,12 @@ const ADDRESS_VALIDATOR = Joi.object({
         'any.required': 'Longitude is required.',
         'number.base': 'Longitude must be a number.',
     }),
+}).custom((value, helpers) => {
+    // Reject placeholder Null Island coordinates from the old create-business flow.
+    if (value?.latitude === 0 && value?.longitude === 0) {
+        return helpers.message('Please select a valid address with map coordinates.')
+    }
+    return value
 })
 
 const BUSINESS_HOURS_VALIDATOR = Joi.array().items(Joi.object({
@@ -399,6 +405,15 @@ export const UPDATE_BUSINESS_VALIDATOR = Joi.object({
     rejection_reason: Joi.string().allow(null, '').optional(),
 })
 
+export const REJECT_BUSINESS_VALIDATOR = Joi.object({
+    rejection_reason: Joi.string().trim().min(3).max(500).required().messages({
+        'any.required': 'Rejection reason is required.',
+        'string.empty': 'Rejection reason is required.',
+        'string.min': 'Rejection reason must be at least 3 characters long.',
+        'string.max': 'Rejection reason cannot exceed 500 characters.',
+    }),
+})
+
 export const CREATE_MARKETPLACE_VALIDATOR = Joi.object({
     name: Joi.string().min(2).max(100).required().messages({
         'any.required': 'Listing name is required.',
@@ -421,6 +436,19 @@ export const CREATE_MARKETPLACE_VALIDATOR = Joi.object({
         'number.base': 'Price must be a number.',
         'number.min': 'Price cannot be negative.',
     }),
+    country_code: Joi.string().required().messages({
+        'any.required': 'Country code is required.',
+        'string.empty': 'Country code cannot be empty.',
+    }),
+    dialing_code: Joi.string().required().messages({
+        'any.required': 'Dialing code is required.',
+        'string.empty': 'Dialing code cannot be empty.',
+    }),
+    phone: Joi.string().required().messages({
+        'any.required': 'Seller phone number is required.',
+        'string.empty': 'Seller phone number cannot be empty.',
+    }),
+    whatsapp_consent: Joi.boolean().truthy('true', '1').falsy('false', '0').default(false),
 })
 
 export const UPDATE_MARKETPLACE_VALIDATOR = Joi.object({
@@ -441,8 +469,20 @@ export const UPDATE_MARKETPLACE_VALIDATOR = Joi.object({
         'number.base': 'Price must be a number.',
         'number.min': 'Price cannot be negative.',
     }),
+    country_code: Joi.string().optional().messages({
+        'string.empty': 'Country code cannot be empty.',
+    }),
+    dialing_code: Joi.string().optional().messages({
+        'string.empty': 'Dialing code cannot be empty.',
+    }),
+    phone: Joi.string().optional().messages({
+        'string.empty': 'Seller phone number cannot be empty.',
+    }),
+    whatsapp_consent: Joi.boolean().truthy('true', '1').falsy('false', '0').optional(),
     is_expired: Joi.boolean().truthy('true', '1').falsy('false', '0').optional(),
     active: Joi.boolean().truthy('true', '1').falsy('false', '0').optional(),
+    // JSON array of existing image paths to keep, in order. New uploads are appended after them.
+    kept_images: Joi.string().allow('').optional(),
 })
 
 export const CREATE_JOB_VALIDATOR = Joi.object({
@@ -495,6 +535,53 @@ export const UPDATE_JOB_VALIDATOR = Joi.object({
     }),
     location: Joi.string().min(2).max(150).optional().messages({
         'string.empty': 'Location cannot be empty.',
+    }),
+})
+
+export const APPLY_JOB_VALIDATOR = Joi.object({
+    message: Joi.string().trim().max(1000).allow('', null).optional().messages({
+        'string.max': 'Message cannot exceed 1000 characters.',
+    }),
+})
+
+export const CREATE_SERVICE_VALIDATOR = Joi.object({
+    business: Joi.string().required().messages({
+        'any.required': 'Business is required.',
+        'string.empty': 'Business cannot be empty.',
+    }),
+    name: Joi.string().min(2).max(100).required().messages({
+        'any.required': 'Service name is required.',
+        'string.empty': 'Service name cannot be empty.',
+        'string.min': 'Service name must be at least 2 characters long.',
+        'string.max': 'Service name cannot exceed 100 characters.',
+    }),
+    description: Joi.string().min(10).max(1000).required().messages({
+        'any.required': 'Description is required.',
+        'string.empty': 'Description cannot be empty.',
+        'string.min': 'Description must be at least 10 characters long.',
+        'string.max': 'Description cannot exceed 1000 characters.',
+    }),
+    price: Joi.number().min(0).required().messages({
+        'any.required': 'Price is required.',
+        'number.base': 'Price must be a number.',
+        'number.min': 'Price cannot be negative.',
+    }),
+})
+
+export const UPDATE_SERVICE_VALIDATOR = Joi.object({
+    name: Joi.string().min(2).max(100).optional().messages({
+        'string.empty': 'Service name cannot be empty.',
+        'string.min': 'Service name must be at least 2 characters long.',
+        'string.max': 'Service name cannot exceed 100 characters.',
+    }),
+    description: Joi.string().min(10).max(1000).optional().messages({
+        'string.empty': 'Description cannot be empty.',
+        'string.min': 'Description must be at least 10 characters long.',
+        'string.max': 'Description cannot exceed 1000 characters.',
+    }),
+    price: Joi.number().min(0).optional().messages({
+        'number.base': 'Price must be a number.',
+        'number.min': 'Price cannot be negative.',
     }),
 })
 

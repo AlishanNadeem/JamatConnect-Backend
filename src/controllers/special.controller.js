@@ -1,3 +1,4 @@
+import mongoose from 'mongoose'
 import logger from '../config/logger.js'
 import { buildPaginationResponse, getPagination } from '../helpers/pagination.js'
 import Business from '../models/business.model.js'
@@ -88,7 +89,7 @@ export const createSpecial = async (req, res, next) => {
 export const getSpecials = async (req, res, next) => {
     try {
         const { query } = req
-        const { search, business } = query
+        const { search, business, category } = query
         const { skip, limit, page, page_size } = getPagination(query)
 
         const filter = {
@@ -96,6 +97,28 @@ export const getSpecials = async (req, res, next) => {
         }
 
         if (business) filter.business = business
+
+        // category = business category id: only specials from approved, active businesses in that category
+        if (category) {
+
+            if (!mongoose.isValidObjectId(category)) {
+                return res.status(200).json({
+                    success: true,
+                    message: 'Specials fetched successfully.',
+                    ...buildPaginationResponse([], 0, page, page_size),
+                })
+            }
+
+            const category_business_ids = await Business.find({
+                category,
+                status: BUSINESS_STATUS.APPROVED,
+                active: true,
+            }).distinct('_id')
+
+            filter.business = business
+                ? { $in: category_business_ids.filter((id) => String(id) === String(business)) }
+                : { $in: category_business_ids }
+        }
         if (search) {
             filter.$or = [
                 { title: searchRegex(search) },

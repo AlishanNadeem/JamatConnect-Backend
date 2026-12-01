@@ -1,7 +1,25 @@
 import express from 'express'
-import { createBusiness, deleteBusiness, getBusinessById, getBusinesses, getMyBusinesses, recordBusinessView, toggleBusinessActive, updateBusiness } from '../controllers/business.controller.js'
-import { getBusinessReviewQr, getBusinessReviews, getReviewContextByToken, upsertBusinessReview } from '../controllers/business-review.controller.js'
-import { CREATE_BUSINESS_VALIDATOR, UPDATE_BUSINESS_VALIDATOR, UPSERT_BUSINESS_REVIEW_VALIDATOR } from '../helpers/validators.js'
+import {
+    approveBusiness,
+    createBusiness,
+    deleteBusiness,
+    getBusinessById,
+    getBusinessRequestById,
+    getBusinessRequests,
+    getBusinesses,
+    getMyBusinesses,
+    recordBusinessView,
+    rejectBusiness,
+    toggleBusinessActive,
+    updateBusiness,
+} from '../controllers/business.controller.js'
+import { createBusinessReviewById, deleteBusinessReviewById, getBusinessReviews, getReviewContextByBusinessId } from '../controllers/business-review.controller.js'
+import {
+    CREATE_BUSINESS_VALIDATOR,
+    REJECT_BUSINESS_VALIDATOR,
+    UPDATE_BUSINESS_VALIDATOR,
+    UPSERT_BUSINESS_REVIEW_VALIDATOR,
+} from '../helpers/validators.js'
 import { AuthVerifier, OptionalAuthVerifier, RestrictAccess } from '../middleware/auth.middleware.js'
 import upload from '../middleware/upload.middleware.js'
 import validator from '../middleware/validator.js'
@@ -13,15 +31,29 @@ router.get('/get', AuthVerifier, getBusinesses)
 
 router.get('/my', AuthVerifier, RestrictAccess([ROLES.USER]), getMyBusinesses)
 
+router.get('/requests', AuthVerifier, RestrictAccess([ROLES.ADMIN]), getBusinessRequests)
+
+router.get('/requests/:id', AuthVerifier, RestrictAccess([ROLES.ADMIN]), getBusinessRequestById)
+
+router.patch('/approve/:id', AuthVerifier, RestrictAccess([ROLES.ADMIN]), approveBusiness)
+
+router.patch(
+    '/reject/:id',
+    AuthVerifier,
+    RestrictAccess([ROLES.ADMIN]),
+    validator(REJECT_BUSINESS_VALIDATOR),
+    rejectBusiness
+)
+
 router.get('/get/:id', OptionalAuthVerifier, getBusinessById)
 
 router.get('/reviews/:id', OptionalAuthVerifier, getBusinessReviews)
 
-router.get('/review-qr/:id', AuthVerifier, RestrictAccess([ROLES.USER]), getBusinessReviewQr)
+router.get('/review-context/:id', AuthVerifier, RestrictAccess([ROLES.USER]), getReviewContextByBusinessId)
 
-router.get('/review-context/:token', AuthVerifier, RestrictAccess([ROLES.USER]), getReviewContextByToken)
+router.post('/review/:id', AuthVerifier, RestrictAccess([ROLES.USER]), validator(UPSERT_BUSINESS_REVIEW_VALIDATOR), createBusinessReviewById)
 
-router.post('/review/:token', AuthVerifier, RestrictAccess([ROLES.USER]), validator(UPSERT_BUSINESS_REVIEW_VALIDATOR), upsertBusinessReview)
+router.delete('/review/:id', AuthVerifier, RestrictAccess([ROLES.USER]), deleteBusinessReviewById)
 
 router.post('/view/:id', AuthVerifier, RestrictAccess([ROLES.USER]), recordBusinessView)
 

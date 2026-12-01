@@ -9,6 +9,8 @@ import Business from '../models/business.model.js'
 import Job from '../models/job.model.js'
 import JobApplication from '../models/job-application.model.js'
 import User from '../models/user.model.js'
+import { attachLiveDealsCount } from '../services/business.service.js'
+import { buildResumeFromFile, createResumeLink, isPdfFile, removeResumeIfUnused, toResumeInfo } from '../services/resume.service.js'
 import { AUTH_TYPES, DUMMY_USER_IMAGE_PATH, generatePassword, LOGIN_LOG_EVENTS, ROLES, searchRegex } from '../utils/index.js'
 
 const USER_PUBLIC_SELECT = '-password -fcm_tokens -device_ids'
@@ -82,6 +84,127 @@ export const getMyProfile = async (req, res, next) => {
 
     } catch (error) {
         logger.error(`Get Profile Error: ${error.message}`)
+        next(error)
+    }
+}
+
+export const uploadResume = async (req, res, next) => {
+
+    const { file, decoded } = req
+
+    try {
+
+        if (!file) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please select a PDF resume to upload.',
+            })
+        }
+
+        if (!(await isPdfFile(file.path))) {
+            removeFiles(file.path)
+            return res.status(400).json({
+                success: false,
+                message: 'Resume must be a valid PDF file.',
+            })
+        }
+
+        const user = await User.findById(decoded.id).select('resume')
+
+        if (!user) {
+            removeFiles(file.path)
+            return res.status(404).json({
+                success: false,
+                message: 'User not found.',
+            })
+        }
+
+        const previous_path = user.resume?.path
+
+        user.resume = buildResumeFromFile(file)
+        await user.save()
+
+        // Jobs already applied to keep the old file.
+        await removeResumeIfUnused(previous_path)
+
+        logger.info(`Resume uploaded for user: ${decoded.id}`)
+
+        return res.status(200).json({
+            success: true,
+            message: 'Resume uploaded successfully.',
+            data: toResumeInfo(user.resume),
+        })
+
+    } catch (error) {
+        if (file?.path) removeFiles(file.path)
+        logger.error(`Upload Resume Error: ${error.message}`)
+        next(error)
+    }
+}
+
+export const deleteResume = async (req, res, next) => {
+    try {
+
+        const { decoded } = req
+
+        const user = await User.findById(decoded.id).select('resume')
+
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                message: 'User not found.',
+            })
+        }
+
+        if (!user.resume?.path) {
+            return res.status(404).json({
+                success: false,
+                message: 'You have not uploaded a resume.',
+            })
+        }
+
+        const previous_path = user.resume.path
+
+        user.resume = null
+        await user.save()
+
+        await removeResumeIfUnused(previous_path)
+
+        logger.info(`Resume removed for user: ${decoded.id}`)
+
+        return res.status(200).json({
+            success: true,
+            message: 'Resume removed successfully.',
+        })
+
+    } catch (error) {
+        logger.error(`Delete Resume Error: ${error.message}`)
+        next(error)
+    }
+}
+
+export const getMyResumeLink = async (req, res, next) => {
+    try {
+
+        const { decoded } = req
+
+        const user = await User.findById(decoded.id).select('resume').lean()
+
+        if (!user?.resume?.path) {
+            return res.status(404).json({
+                success: false,
+                message: 'You have not uploaded a resume.',
+            })
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'Resume link generated successfully.',
+            data: { url: createResumeLink(user.resume) },
+        })
+
+    } catch (error) {
+        logger.error(`Get Resume Link Error: ${error.message}`)
         next(error)
     }
 }
@@ -190,6 +313,9 @@ export const deleteAccount = async (req, res, next) => {
         if (user.image && user.image !== DUMMY_USER_IMAGE_PATH) {
             await removeFiles(user.image)
         }
+
+        // Kept if a business still holds it through an application.
+        await removeResumeIfUnused(user.resume?.path)
 
         logger.info(`Account deleted successfully for: ${user.email}`)
 
@@ -669,6 +795,8 @@ export const deleteUser = async (req, res, next) => {
             removeFiles(user.image)
         }
 
+        await removeResumeIfUnused(user.resume?.path)
+
         logger.info(`User deleted by admin ${decoded.email}: ${user.email}`)
 
         return res.status(200).json({
@@ -699,7 +827,7 @@ export const getSavedBusinesses = async (req, res, next) => {
         const businesses = await Business.find({
             _id: { $in: saved_ids },
         })
-            .select('name category logo address verified')
+            .select('name category logo address verified review_count average_rating')
             .populate('category', 'name')
             .lean({ virtuals: true })
 
@@ -709,7 +837,7 @@ export const getSavedBusinesses = async (req, res, next) => {
         return res.status(200).json({
             success: true,
             message: 'Saved businesses fetched successfully.',
-            data: businesses,
+            data: await attachLiveDealsCount(businesses),
         })
     } catch (error) {
         logger.error(`Get Saved Businesses Error: ${error.message}`)

@@ -4,15 +4,33 @@ import { buildPaginationResponse, getPagination } from '../helpers/pagination.js
 import Marketplace from '../models/marketplace.model.js'
 import ProductCategory from '../models/product-category.model.js'
 import { isMarketplaceOwner } from '../services/marketplace.service.js'
-import { getMarketplaceExpiryDate, isAdmin, ROLES, searchRegex } from '../utils/index.js'
+import { getMarketplaceExpiryDate, isAdmin, MARKETPLACE_MAX_IMAGES, ROLES, searchRegex } from '../utils/index.js'
+
+// Paths of the photos uploaded with this request ('image' from older builds first, then 'images').
+const getUploadedImages = (files) => [
+    ...(files?.image ?? []),
+    ...(files?.images ?? []),
+].map((file) => file.path.replace(/\\/g, '/'))
+
+// Parses `kept_images` (JSON array of existing paths). Returns null when it wasn't sent.
+const parseKeptImages = (value) => {
+    if (value === undefined) return null
+    if (value === '') return []
+    try {
+        const parsed = JSON.parse(value)
+        return Array.isArray(parsed) ? parsed.filter((item) => typeof item === 'string') : []
+    } catch {
+        return []
+    }
+}
 
 export const createMarketplace = async (req, res, next) => {
 
-    const { body, file, decoded } = req
-    const uploaded_image = file?.path?.replace(/\\/g, '/')
+    const { body, files, decoded } = req
+    const uploaded_images = getUploadedImages(files)
 
     const cleanupUploadedImage = () => {
-        if (uploaded_image) removeFiles(uploaded_image)
+        if (uploaded_images.length) removeFiles(uploaded_images)
     }
 
     try {
@@ -22,12 +40,24 @@ export const createMarketplace = async (req, res, next) => {
             description,
             category,
             price,
+            country_code,
+            dialing_code,
+            phone,
+            whatsapp_consent,
         } = body
 
-        if (!uploaded_image) {
+        if (!uploaded_images.length) {
             return res.status(400).json({
                 success: false,
                 message: 'Listing image is required.',
+            })
+        }
+
+        if (uploaded_images.length > MARKETPLACE_MAX_IMAGES) {
+            cleanupUploadedImage()
+            return res.status(400).json({
+                success: false,
+                message: `You can add up to ${MARKETPLACE_MAX_IMAGES} images.`,
             })
         }
 
@@ -47,7 +77,12 @@ export const createMarketplace = async (req, res, next) => {
             description,
             category,
             price,
-            image: uploaded_image,
+            country_code,
+            dialing_code,
+            phone,
+            whatsapp_consent,
+            image: uploaded_images[0],
+            images: uploaded_images,
         })
 
         await listing.save()
@@ -160,7 +195,7 @@ export const getMarketplaceById = async (req, res, next) => {
         const { id } = params
 
         const listing = await Marketplace.findById(id)
-            .populate([{ path: 'category', select: 'name' }, { path: 'user', select: 'name email image phone' }])
+            .populate([{ path: 'category', select: 'name' }, { path: 'user', select: 'name email image country_code dialing_code phone' }])
             .lean({ virtuals: true })
 
         if (!listing) {
@@ -195,12 +230,12 @@ export const getMarketplaceById = async (req, res, next) => {
 
 export const updateMarketplace = async (req, res, next) => {
 
-    const { body, file, params, decoded } = req
+    const { body, files, params, decoded } = req
     const { id } = params
-    const uploaded_image = file?.path?.replace(/\\/g, '/')
+    const uploaded_images = getUploadedImages(files)
 
     const cleanupUploadedImage = () => {
-        if (uploaded_image) removeFiles(uploaded_image)
+        if (uploaded_images.length) removeFiles(uploaded_images)
     }
 
     try {
@@ -228,8 +263,13 @@ export const updateMarketplace = async (req, res, next) => {
             description,
             category,
             price,
+            country_code,
+            dialing_code,
+            phone,
+            whatsapp_consent,
             is_expired,
             active,
+            kept_images,
         } = body
 
         const updated_fields = {}
@@ -237,6 +277,10 @@ export const updateMarketplace = async (req, res, next) => {
         if (name !== undefined) updated_fields.name = name
         if (description !== undefined) updated_fields.description = description
         if (price !== undefined) updated_fields.price = price
+        if (country_code !== undefined) updated_fields.country_code = country_code
+        if (dialing_code !== undefined) updated_fields.dialing_code = dialing_code
+        if (phone !== undefined) updated_fields.phone = phone
+        if (whatsapp_consent !== undefined) updated_fields.whatsapp_consent = whatsapp_consent
 
         if (category !== undefined) {
             
@@ -254,9 +298,38 @@ export const updateMarketplace = async (req, res, next) => {
 
         }
 
-        if (uploaded_image) {
-            if (listing.image) removeFiles(listing.image)
-            updated_fields.image = uploaded_image
+        const current_images = listing.images?.length ? listing.images : [listing.image].filter(Boolean)
+        const kept = parseKeptImages(kept_images)
+
+        // kept_images sent: keep those (in that order) and append new uploads.
+        // Not sent (older builds): new uploads replace all photos, as before.
+        if (kept !== null || uploaded_images.length) {
+
+            const next_images = kept !== null
+                ? [...kept.filter((path) => current_images.includes(path)), ...uploaded_images]
+                : uploaded_images
+
+            if (!next_images.length) {
+                cleanupUploadedImage()
+                return res.status(400).json({
+                    success: false,
+                    message: 'Listing image is required.',
+                })
+            }
+
+            if (next_images.length > MARKETPLACE_MAX_IMAGES) {
+                cleanupUploadedImage()
+                return res.status(400).json({
+                    success: false,
+                    message: `You can add up to ${MARKETPLACE_MAX_IMAGES} images.`,
+                })
+            }
+
+            const removed_images = current_images.filter((path) => !next_images.includes(path))
+            if (removed_images.length) removeFiles(removed_images)
+
+            updated_fields.image = next_images[0]
+            updated_fields.images = next_images
         }
 
         if (isAdmin(decoded?.role)) {
@@ -395,7 +468,7 @@ export const deleteMarketplace = async (req, res, next) => {
 
         await Marketplace.findByIdAndDelete(id)
 
-        if (listing.image) removeFiles(listing.image)
+        removeFiles([...new Set([listing.image, ...(listing.images ?? [])].filter(Boolean))])
 
         logger.info(`Marketplace listing deleted: ${listing.name}`)
 

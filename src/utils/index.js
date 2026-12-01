@@ -64,6 +64,7 @@ export const buildDateRangeQuery = (from_date, to_date) => {
 
 }
 
+// Legacy placeholder path; new users get no image. Kept so old records are treated as "no image".
 export const DUMMY_USER_IMAGE_PATH = "uploads/user/dummy.jpg"
 
 export const ROLES = {
@@ -145,6 +146,8 @@ export const generateRedemptionCode = (length = REDEMPTION_CODE_LENGTH) => {
 }
 
 export const BILLBOARD_ACTIVE_LIMIT = 5
+
+export const MARKETPLACE_MAX_IMAGES = 10
 export const BILLBOARD_DURATION_DAYS = 30
 
 export const BILLBOARD_STATUS = {
@@ -206,6 +209,7 @@ export const NOTIFICATION_TYPES = {
     DAILY_GESTURE: 'daily_gesture',
     BUSINESS_APPROVED: 'business_approved',
     BUSINESS_REJECTED: 'business_rejected',
+    BUSINESS_REVIEW: 'business_review',
     GENERAL: 'general',
 }
 
@@ -221,7 +225,8 @@ export const ENUM_REDEMPTION_STATUS = Object.values(REDEMPTION_STATUS)
 
 export const getMediaUrl = (path) => {
 
-    if (!path) return null
+    // Older users still have the legacy placeholder saved; treat it as "no image" so the app shows initials.
+    if (!path || path === DUMMY_USER_IMAGE_PATH) return null
 
     const normalized_path = path.replace(/\\/g, '/')
 

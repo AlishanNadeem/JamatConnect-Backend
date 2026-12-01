@@ -80,7 +80,7 @@ const business_schema = mongoose.Schema({
     status: {
         type: String,
         enum: ENUM_BUSINESS_STATUS,
-        default: BUSINESS_STATUS.APPROVED,
+        default: BUSINESS_STATUS.PENDING,
     },
     active: {
         type: Boolean,
@@ -105,12 +105,6 @@ const business_schema = mongoose.Schema({
         default: 0,
         min: 0,
         max: 5,
-    },
-    review_token: {
-        type: String,
-        trim: true,
-        uppercase: true,
-        default: null,
     },
     rejection_reason: {
         type: String,
@@ -143,7 +137,6 @@ business_schema.virtual('image_url').get(function () {
 
 business_schema.index({ user: 1, createdAt: -1 })
 business_schema.index({ slug: 1 }, { unique: true })
-business_schema.index({ review_token: 1 }, { unique: true, sparse: true })
 business_schema.index({ category: 1, status: 1, active: 1 })
 business_schema.index({ status: 1, active: 1, featured: -1, createdAt: -1 })
 business_schema.index({ 'address.city': 1, status: 1, active: 1 })

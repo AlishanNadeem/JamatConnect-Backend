@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import resume_schema from './schemas/resume.schema.js'
 
 const job_application_schema = mongoose.Schema({
     job: {
@@ -15,6 +16,18 @@ const job_application_schema = mongoose.Schema({
         type: mongoose.Schema.Types.ObjectId,
         ref: 'User',
         required: true,
+    },
+    // Copy of the applicant's resume at the time they applied; later changes to their profile don't affect it.
+    resume: {
+        type: resume_schema,
+        default: null,
+    },
+    // Optional note the applicant can leave for the employer when applying.
+    message: {
+        type: String,
+        trim: true,
+        maxlength: 1000,
+        default: null,
     },
 }, {
     id: false,

@@ -28,10 +28,32 @@ const marketplace_schema = mongoose.Schema({
         required: true,
         min: 0,
     },
+    // Cover photo; always the first entry of `images`.
     image: {
         type: String,
         required: true,
         trim: true,
+    },
+    // All photos in display order, up to MARKETPLACE_MAX_IMAGES.
+    images: {
+        type: [String],
+        default: [],
+    },
+    country_code: {
+        type: String,
+        trim: true,
+    },
+    dialing_code: {
+        type: String,
+        trim: true,
+    },
+    phone: {
+        type: String,
+        trim: true,
+    },
+    whatsapp_consent: {
+        type: Boolean,
+        default: false,
     },
     is_expired: {
         type: Boolean,
@@ -55,6 +77,12 @@ const marketplace_schema = mongoose.Schema({
 
 marketplace_schema.virtual('image_url').get(function () {
     return getMediaUrl(this.image)
+})
+
+// Older listings only have `image`, so fall back to it.
+marketplace_schema.virtual('image_urls').get(function () {
+    const paths = this.images?.length ? this.images : [this.image]
+    return paths.filter(Boolean).map(getMediaUrl)
 })
 
 marketplace_schema.virtual('formatted_price').get(function () {

@@ -4,8 +4,10 @@ import {
     completeProfile,
     createUser,
     deleteAccount,
+    deleteResume,
     deleteUser,
     getMyProfile,
+    getMyResumeLink,
     getUserById,
     getUsers,
     registerFcmToken,
@@ -18,6 +20,7 @@ import {
     toggleSavedBusiness,
     toggleSavedJob,
     updateProfile,
+    uploadResume,
 } from '../controllers/user.controller.js'
 import {
     CHANGE_PASSWORD_VALIDATOR,
@@ -29,6 +32,7 @@ import {
 import { AuthVerifier, RestrictAccess } from '../middleware/auth.middleware.js'
 import upload from '../middleware/upload.middleware.js'
 import validator from '../middleware/validator.js'
+import { RESUME_MAX_SIZE, RESUME_MIME_TYPES } from '../services/resume.service.js'
 import { ROLES } from '../utils/index.js'
 
 const router = express.Router()
@@ -40,6 +44,23 @@ router.get('/my-profile', AuthVerifier, getMyProfile)
 router.post('/change-password', AuthVerifier, validator(CHANGE_PASSWORD_VALIDATOR), changePassword)
 
 router.patch('/update', AuthVerifier, upload('user').single('image'), validator(UPDATE_PROFILE_VALIDATOR, { optional: true }), updateProfile)
+
+router.put(
+    '/resume',
+    AuthVerifier,
+    RestrictAccess([ROLES.USER]),
+    upload('resume', {
+        base_folder: 'private',
+        allowed_types: RESUME_MIME_TYPES,
+        type_error: 'Resume must be a PDF file.',
+        max_size: RESUME_MAX_SIZE,
+    }).single('resume'),
+    uploadResume
+)
+
+router.delete('/resume', AuthVerifier, RestrictAccess([ROLES.USER]), deleteResume)
+
+router.get('/resume/link', AuthVerifier, RestrictAccess([ROLES.USER]), getMyResumeLink)
 
 router.post('/fcm-token', AuthVerifier, validator(FCM_TOKEN_VALIDATOR), registerFcmToken)
 
