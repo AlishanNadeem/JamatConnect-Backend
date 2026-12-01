@@ -280,6 +280,12 @@ const ADDRESS_VALIDATOR = Joi.object({
         'any.required': 'Longitude is required.',
         'number.base': 'Longitude must be a number.',
     }),
+}).custom((value, helpers) => {
+    // Reject placeholder Null Island coordinates from the old create-business flow.
+    if (value?.latitude === 0 && value?.longitude === 0) {
+        return helpers.message('Please select a valid address with map coordinates.')
+    }
+    return value
 })
 
 const BUSINESS_HOURS_VALIDATOR = Joi.array().items(Joi.object({
