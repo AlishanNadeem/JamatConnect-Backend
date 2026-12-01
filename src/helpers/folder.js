@@ -2,20 +2,31 @@ import fs from 'fs'
 import path from 'path'
 import logger from '../config/logger.js'
 
+// `uploads` is served publicly; `private` is never served and is only read through authorised routes.
+const FOLDERS = {
+    uploads: ['user', 'business-category', 'business', 'marketplace'],
+    private: ['resume'],
+}
+
+const DELETABLE_ROOTS = Object.keys(FOLDERS)
+
 export const makeFolders = () => {
 
-    const base_path = path.resolve('uploads')
-    const sub_folders = ['user', 'business-category', 'business', 'marketplace']
+    Object.entries(FOLDERS).forEach(([base, sub_folders]) => {
 
-    if (!fs.existsSync(base_path)) {
-        fs.mkdirSync(base_path, { recursive: true })
-    }
+        const base_path = path.resolve(base)
 
-    sub_folders.forEach(folder => {
-        const dirPath = path.join(base_path, folder)
-        if (!fs.existsSync(dirPath)) {
-            fs.mkdirSync(dirPath, { recursive: true })
+        if (!fs.existsSync(base_path)) {
+            fs.mkdirSync(base_path, { recursive: true })
         }
+
+        sub_folders.forEach(folder => {
+            const dirPath = path.join(base_path, folder)
+            if (!fs.existsSync(dirPath)) {
+                fs.mkdirSync(dirPath, { recursive: true })
+            }
+        })
+
     })
 
 }
@@ -31,8 +42,10 @@ export const removeFiles = (files) => {
 
             if (!file || typeof file !== "string") continue
 
-            if (!file.includes("uploads")) {
-                logger.warn(`Skipped deleting file outside uploads folder: ${file}`)
+            const root = file.replace(/\\/g, '/').split('/')[0]
+
+            if (!DELETABLE_ROOTS.includes(root)) {
+                logger.warn(`Skipped deleting file outside upload folders: ${file}`)
                 continue
             }
 

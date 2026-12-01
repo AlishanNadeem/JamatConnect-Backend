@@ -8,6 +8,7 @@ import User from '../models/user.model.js'
 import { isBusinessOwner } from '../services/business.service.js'
 import { isJobOwner } from '../services/job.service.js'
 import { sendPushToUser } from '../services/notification.service.js'
+import { createResumeLink, removeResumeIfUnused, toResumeInfo } from '../services/resume.service.js'
 import { BUSINESS_STATUS, isAdmin, NOTIFICATION_TYPES, searchRegex } from '../utils/index.js'
 
 export const createJob = async (req, res, next) => {
@@ -528,10 +529,14 @@ export const deleteJob = async (req, res, next) => {
             })
         }
 
+        const resume_paths = await JobApplication.distinct('resume.path', { job: id })
+
         await Promise.all([
             Job.findByIdAndDelete(id),
             JobApplication.deleteMany({ job: id }),
         ])
+
+        await removeResumeIfUnused(resume_paths)
 
         logger.info(`Job deleted: ${job.title}`)
 
@@ -591,13 +596,15 @@ export const applyToJob = async (req, res, next) => {
             })
         }
 
+        const applicant = await User.findById(decoded.id).select('name resume').lean()
+
+        // Snapshot the current resume (if any). Replacing it later on the profile won't change what this business sees.
         const application = await JobApplication.create({
             job: id,
             business: job.business._id,
             applicant: decoded.id,
+            resume: applicant?.resume?.path ? applicant.resume : null,
         })
-
-        const applicant = await User.findById(decoded.id).select('name').lean()
 
         sendPushToUser({
             user_id: job.business.user,
@@ -616,7 +623,7 @@ export const applyToJob = async (req, res, next) => {
         return res.status(201).json({
             success: true,
             message: 'Applied to job successfully.',
-            data: application.toObject(),
+            data: { ...application.toObject(), resume: toResumeInfo(application.resume) },
         })
 
     } catch (error) {
@@ -655,7 +662,7 @@ export const getJobApplications = async (req, res, next) => {
         }
 
         const applications = await JobApplication.find({ job: id })
-            .select('applicant createdAt')
+            .select('applicant resume createdAt')
             .populate('applicant', 'name email image phone dialing_code country_code')
             .sort({ createdAt: -1 })
             .lean({ virtuals: true })
@@ -663,11 +670,62 @@ export const getJobApplications = async (req, res, next) => {
         return res.status(200).json({
             success: true,
             message: 'Job applications fetched successfully.',
-            data: applications,
+            data: applications.map((application) => ({
+                ...application,
+                resume: toResumeInfo(application.resume),
+            })),
         })
 
     } catch (error) {
         logger.error(`Get Job Applications Error: ${error.message}`)
+        next(error)
+    }
+}
+
+export const getApplicationResumeLink = async (req, res, next) => {
+    try {
+
+        const { params, decoded } = req
+        const { id } = params
+
+        const application = await JobApplication.findById(id)
+            .select('job applicant resume')
+            .populate({ path: 'job', select: 'business', populate: { path: 'business', select: 'user' } })
+            .lean()
+
+        if (!application) {
+            return res.status(404).json({
+                success: false,
+                message: 'Application not found.',
+            })
+        }
+
+        // Only the business that received the application, the applicant, or an admin.
+        const is_applicant = String(application.applicant) === String(decoded.id)
+        const is_employer = application.job && isJobOwner(application.job, decoded.id)
+
+        if (!is_employer && !is_applicant && !isAdmin(decoded?.role)) {
+            return res.status(403).json({
+                success: false,
+                message: 'Unauthorized.',
+            })
+        }
+
+        if (!application.resume?.path) {
+            return res.status(404).json({
+                success: false,
+                message: 'No resume was attached to this application.',
+            })
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'Resume link generated successfully.',
+            data: { url: createResumeLink(application.resume) },
+        })
+
+    } catch (error) {
+        logger.error(`Get Application Resume Link Error: ${error.message}`)
         next(error)
     }
 }

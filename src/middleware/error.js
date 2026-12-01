@@ -4,7 +4,8 @@ export const errorHandler = (err, req, res, next) => {
 
     logger.error(err)
 
-    const status = err.status || 500
+    // Multer errors (e.g. file too large) are client errors.
+    const status = err.status || (err.name === 'MulterError' ? 400 : 500)
 
     return res.status(status).json({
         success: false,

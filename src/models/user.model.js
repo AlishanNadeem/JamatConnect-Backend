@@ -1,6 +1,7 @@
 import dotenv from 'dotenv'
 import mongoose from 'mongoose'
 import mongooseLeanVirtuals from 'mongoose-lean-virtuals'
+import resume_schema from './schemas/resume.schema.js'
 import { encryptData } from '../helpers/encryption.js'
 import { generateReferralCode, getReferralLink } from '../helpers/referral.js'
 import referral_schema from '../schemas/refferal.schema.js'
@@ -40,6 +41,10 @@ const user_schema = mongoose.Schema({
     phone: {
         type: String,
         trim: true
+    },
+    resume: {
+        type: resume_schema,
+        default: null,
     },
     saved_businesses: [{
         type: mongoose.Schema.Types.ObjectId,

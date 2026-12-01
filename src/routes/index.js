@@ -15,6 +15,7 @@ import job_routes from './job.route.js'
 import notification_routes from './notification.route.js'
 import special_routes from './special.route.js'
 import billboard_routes from './billboard.route.js'
+import file_routes from './file.route.js'
 
 router.use('/auth', auth_routes)
 router.use('/user', user_routes)
@@ -29,5 +30,6 @@ router.use('/job', job_routes)
 router.use('/notification', notification_routes)
 router.use('/special', special_routes)
 router.use('/billboard', billboard_routes)
+router.use('/file', file_routes)
 
 export default router

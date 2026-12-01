@@ -1,5 +1,6 @@
 import express from 'express'
 import {
+    getApplicationResumeLink,
     applyToJob,
     closeJob,
     createJob,
@@ -24,6 +25,8 @@ router.get('/my', AuthVerifier, RestrictAccess([ROLES.USER]), getMyJobs)
 router.get('/get/:id', OptionalAuthVerifier, getJobById)
 
 router.get('/applications/:id', AuthVerifier, getJobApplications)
+
+router.get('/application/:id/resume-link', AuthVerifier, getApplicationResumeLink)
 
 router.post('/create', AuthVerifier, RestrictAccess([ROLES.USER]), validator(CREATE_JOB_VALIDATOR), createJob)
 
