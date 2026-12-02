@@ -655,3 +655,10 @@ export const CLAIM_BILLBOARD_VALIDATOR = Joi.object({
         'string.empty': 'Special cannot be empty.',
     }),
 })
+
+export const CONFIRM_BILLBOARD_PURCHASE_VALIDATOR = Joi.object({
+    payment_intent_id: Joi.string().required().messages({
+        'any.required': 'Payment intent is required.',
+        'string.empty': 'Payment intent cannot be empty.',
+    }),
+})

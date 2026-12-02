@@ -7,6 +7,10 @@ import {
     getStripe,
     markAdCreditPurchaseFailed,
 } from '../services/ad-credit.service.js'
+import {
+    applyBillboardPurchase,
+    markBillboardPurchaseFailed,
+} from '../services/billboard.service.js'
 
 const MAX_QUANTITY = 100
 
@@ -174,17 +178,27 @@ export const adCreditWebhook = async (req, res) => {
     try {
         if (event.type === 'payment_intent.succeeded') {
             const payment_intent = event.data.object
+            const purpose = payment_intent.metadata?.purpose
 
-            if (payment_intent.metadata?.purpose === 'ad_credits') {
+            if (purpose === 'ad_credits') {
                 await applyAdCreditPurchase(payment_intent)
+            }
+
+            if (purpose === 'billboard') {
+                await applyBillboardPurchase(payment_intent)
             }
         }
 
         if (event.type === 'payment_intent.payment_failed') {
             const payment_intent = event.data.object
+            const purpose = payment_intent.metadata?.purpose
 
-            if (payment_intent.metadata?.purpose === 'ad_credits') {
+            if (purpose === 'ad_credits') {
                 await markAdCreditPurchaseFailed(payment_intent.id)
+            }
+
+            if (purpose === 'billboard') {
+                await markBillboardPurchaseFailed(payment_intent.id)
             }
         }
 

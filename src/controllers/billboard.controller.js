@@ -1,16 +1,18 @@
 import logger from '../config/logger.js'
 import Billboard from '../models/billboard.model.js'
+import BillboardPurchase, { BILLBOARD_PURCHASE_STATUS } from '../models/billboardPurchase.model.js'
 import Business from '../models/business.model.js'
-import Special from '../models/special.model.js'
-import { isBusinessOwner } from '../services/business.service.js'
 import {
-    activateBillboardSlot,
-    countActiveBillboards,
-    getNextQueueOrder,
-    populateBillboard,
-} from '../services/billboard.service.js'
-import {
+    applyBillboardPurchase,
     BILLBOARD_ACTIVE_LIMIT,
+    BILLBOARD_DURATION_DAYS,
+    findPendingBillboardPurchase,
+    getBillboardPricing,
+    populateBillboard,
+    validateBillboardClaim,
+} from '../services/billboard.service.js'
+import { getStripe } from '../services/ad-credit.service.js'
+import {
     BILLBOARD_STATUS,
     BUSINESS_STATUS,
     isAdmin,
@@ -31,106 +33,227 @@ const mapSlot = (slot) => {
     }
 }
 
-export const claimBillboard = async (req, res, next) => {
+export const getBillboardPricingInfo = async (req, res, next) => {
     try {
-        const { body, decoded } = req
-        const { business, special } = body
+        const pricing = getBillboardPricing()
 
-        const business_doc = await Business.findById(business)
+        return res.status(200).json({
+            success: true,
+            message: 'Billboard pricing fetched successfully.',
+            data: {
+                monthly_price_cents: pricing.monthly_price_cents,
+                currency: pricing.currency,
+                duration_days: BILLBOARD_DURATION_DAYS,
+                active_limit: BILLBOARD_ACTIVE_LIMIT,
+            },
+        })
+    } catch (error) {
+        logger.error(`Get Billboard Pricing Error: ${error.message}`)
+        next(error)
+    }
+}
 
-        if (!business_doc) {
-            return res.status(404).json({
+const buildIntentResponse = (payment_intent, pricing, resumed = false) => ({
+    success: true,
+    message: resumed ? 'Payment resumed.' : 'Payment started.',
+    data: {
+        client_secret: payment_intent.client_secret,
+        payment_intent_id: payment_intent.id,
+        monthly_price_cents: pricing.monthly_price_cents,
+        amount_cents: pricing.monthly_price_cents,
+        currency: pricing.currency,
+    },
+})
+
+export const createBillboardPurchaseIntent = async (req, res, next) => {
+    try {
+        const { business, special } = req.body
+
+        await validateBillboardClaim({
+            business,
+            special,
+            user_id: req.decoded.id,
+            role: req.decoded?.role,
+        })
+
+        const pricing = getBillboardPricing()
+        const { monthly_price_cents, currency } = pricing
+        const stripe = getStripe()
+
+        const pending = await findPendingBillboardPurchase(business)
+
+        if (pending && String(pending.user) === String(req.decoded.id)) {
+            const existing_intent = await stripe.paymentIntents.retrieve(pending.stripe_payment_intent_id)
+
+            if (existing_intent.status === 'succeeded') {
+                const result = await applyBillboardPurchase(existing_intent)
+                const slot = result?.slot ? mapSlot(result.slot) : null
+
+                return res.status(200).json({
+                    success: true,
+                    message: slot?.status === BILLBOARD_STATUS.ACTIVE
+                        ? 'Billboard slot activated.'
+                        : 'Added to billboard waitlist.',
+                    data: {
+                        already_paid: true,
+                        payment_intent_id: existing_intent.id,
+                        slot,
+                    },
+                })
+            }
+
+            const can_resume = !['canceled', 'succeeded'].includes(existing_intent.status)
+
+            if (can_resume) {
+                // Reuse an open intent so the business cannot start a second charge.
+                if (String(pending.special) !== String(special)) {
+                    pending.special = special
+                    await pending.save()
+                    await stripe.paymentIntents.update(existing_intent.id, {
+                        metadata: {
+                            ...existing_intent.metadata,
+                            special_id: String(special),
+                        },
+                    })
+                }
+
+                return res.status(200).json(buildIntentResponse(existing_intent, pricing, true))
+            }
+
+            pending.status = BILLBOARD_PURCHASE_STATUS.FAILED
+            await pending.save()
+        } else if (pending) {
+            return res.status(409).json({
                 success: false,
-                message: 'Business not found.',
+                message: 'A billboard payment is already in progress for this business.',
             })
         }
 
-        if (!isBusinessOwner(business_doc, decoded.id) && !isAdmin(decoded?.role)) {
+        const payment_intent = await stripe.paymentIntents.create({
+            amount: monthly_price_cents,
+            currency,
+            automatic_payment_methods: { enabled: true },
+            metadata: {
+                purpose: 'billboard',
+                user_id: String(req.decoded.id),
+                business_id: String(business),
+                special_id: String(special),
+            },
+        })
+
+        await BillboardPurchase.create({
+            user: req.decoded.id,
+            business,
+            special,
+            amount_cents: monthly_price_cents,
+            currency,
+            status: BILLBOARD_PURCHASE_STATUS.PENDING,
+            stripe_payment_intent_id: payment_intent.id,
+        })
+
+        return res.status(201).json(buildIntentResponse(payment_intent, pricing))
+    } catch (error) {
+        logger.error(`Create Billboard Intent Error: ${error.message}`)
+
+        if (error.status) {
+            return res.status(error.status).json({
+                success: false,
+                message: error.message,
+                data: error.data,
+            })
+        }
+
+        next(error)
+    }
+}
+
+export const confirmBillboardPurchase = async (req, res, next) => {
+    try {
+        const payment_intent_id = String(req.body?.payment_intent_id || '').trim()
+
+        if (!payment_intent_id) {
+            return res.status(400).json({
+                success: false,
+                message: 'Payment intent is required.',
+            })
+        }
+
+        const purchase = await BillboardPurchase.findOne({ stripe_payment_intent_id: payment_intent_id })
+
+        if (!purchase || String(purchase.user) !== String(req.decoded.id)) {
+            return res.status(404).json({
+                success: false,
+                message: 'Purchase not found.',
+            })
+        }
+
+        const stripe = getStripe()
+        const payment_intent = await stripe.paymentIntents.retrieve(payment_intent_id)
+
+        if (payment_intent.metadata?.purpose !== 'billboard') {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid payment intent.',
+            })
+        }
+
+        if (payment_intent.metadata?.user_id !== String(req.decoded.id)) {
             return res.status(403).json({
                 success: false,
                 message: 'Unauthorized.',
             })
         }
 
-        if (business_doc.status !== BUSINESS_STATUS.APPROVED || !business_doc.active) {
+        if (payment_intent.status !== 'succeeded') {
             return res.status(400).json({
                 success: false,
-                message: 'Business must be approved and active.',
+                message: 'Payment has not completed yet.',
             })
         }
 
-        const special_doc = await Special.findById(special)
+        const result = await applyBillboardPurchase(payment_intent)
 
-        if (!special_doc || String(special_doc.business) !== String(business)) {
-            return res.status(400).json({
+        if (!result?.slot) {
+            return res.status(500).json({
                 success: false,
-                message: 'Special not found for this business.',
+                message: 'Payment received, but the billboard slot could not be created. Please contact support.',
             })
         }
 
-        if (!isLiveSpecial(special_doc)) {
-            return res.status(400).json({
-                success: false,
-                message: 'Special must be active and not expired.',
-            })
-        }
+        const slot = mapSlot(result.slot)
 
-        const existing = await Billboard.findOne({
-            business,
-            status: { $in: [BILLBOARD_STATUS.ACTIVE, BILLBOARD_STATUS.WAITLISTED] },
-        })
-
-        if (existing) {
-            return res.status(409).json({
-                success: false,
-                message: 'This business already has an active or waitlisted billboard slot.',
-                data: existing.toObject({ virtuals: true }),
-            })
-        }
-
-        const queue_order = await getNextQueueOrder()
-        const active_count = await countActiveBillboards()
-
-        let slot = new Billboard({
-            business,
-            special,
-            queue_order,
-            impressions: 0,
-            status: BILLBOARD_STATUS.WAITLISTED,
-            starts_at: null,
-            ends_at: null,
-        })
-
-        if (active_count < BILLBOARD_ACTIVE_LIMIT) {
-            await activateBillboardSlot(slot)
-        } else {
-            await slot.save()
-        }
-
-        slot = await Billboard.findById(slot._id)
-            .populate(populateBillboard)
-            .populate('business', 'name logo image')
-            .lean({ virtuals: true })
-
-        logger.info(`Billboard claimed: business=${business} status=${slot.status}`)
-
-        return res.status(201).json({
+        return res.status(200).json({
             success: true,
-            message: slot.status === BILLBOARD_STATUS.ACTIVE
-                ? 'Billboard slot activated.'
-                : 'Added to billboard waitlist.',
-            data: mapSlot(slot),
+            message: result.already_applied
+                ? (slot.status === BILLBOARD_STATUS.ACTIVE
+                    ? 'Billboard slot was already activated.'
+                    : 'Billboard purchase was already applied.')
+                : (slot.status === BILLBOARD_STATUS.ACTIVE
+                    ? 'Billboard slot activated.'
+                    : 'Added to billboard waitlist.'),
+            data: slot,
         })
     } catch (error) {
-        if (error?.code === 11000) {
-            return res.status(409).json({
+        logger.error(`Confirm Billboard Purchase Error: ${error.message}`)
+
+        if (error.status) {
+            return res.status(error.status).json({
                 success: false,
-                message: 'This business already has an active or waitlisted billboard slot.',
+                message: error.message,
+                data: error.data,
             })
         }
-        logger.error(`Claim Billboard Error: ${error.message}`)
+
         next(error)
     }
+}
+
+export const claimBillboard = async (req, res) => {
+    return res.status(400).json({
+        success: false,
+        message: 'Billboard slots require payment. Start a purchase intent instead.',
+        code: 'BILLBOARD_PAYMENT_REQUIRED',
+    })
 }
 
 export const getMyBillboard = async (req, res, next) => {
@@ -139,12 +262,17 @@ export const getMyBillboard = async (req, res, next) => {
         const { business } = query
 
         const owned_ids = await Business.find({ user: decoded.id }).distinct('_id')
+        const pricing = getBillboardPricing()
 
         if (!owned_ids.length) {
             return res.status(200).json({
                 success: true,
                 message: 'Billboard slot fetched successfully.',
                 data: null,
+                pricing: {
+                    monthly_price_cents: pricing.monthly_price_cents,
+                    currency: pricing.currency,
+                },
             })
         }
 
@@ -187,6 +315,10 @@ export const getMyBillboard = async (req, res, next) => {
                     waitlist_position,
                 }
                 : null,
+            pricing: {
+                monthly_price_cents: pricing.monthly_price_cents,
+                currency: pricing.currency,
+            },
         })
     } catch (error) {
         logger.error(`Get My Billboard Error: ${error.message}`)
@@ -194,7 +326,6 @@ export const getMyBillboard = async (req, res, next) => {
     }
 }
 
-// Active slots whose business is approved and live and whose special is still running.
 const findVisibleBillboards = async () => {
     const actives = await Billboard.find({
         status: BILLBOARD_STATUS.ACTIVE,
@@ -250,7 +381,6 @@ export const getActiveBillboard = async (req, res, next) => {
     }
 }
 
-// Every visible slot, for the rotating Home billboard. Each one shown counts as an impression.
 export const getActiveBillboards = async (req, res, next) => {
     try {
         const visible = await findVisibleBillboards()
@@ -275,4 +405,3 @@ export const getActiveBillboards = async (req, res, next) => {
         next(error)
     }
 }
-
