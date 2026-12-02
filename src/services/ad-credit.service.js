@@ -5,7 +5,7 @@ import User from '../models/user.model.js'
 
 export const AD_CREDITS_REQUIRED = 'AD_CREDITS_REQUIRED'
 
-const DEFAULT_UNIT_PRICE_CENTS = 199
+const DEFAULT_UNIT_PRICE_CENTS = 786
 const DEFAULT_CURRENCY = 'aud'
 
 export const getAdCreditPricing = () => {
