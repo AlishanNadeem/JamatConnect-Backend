@@ -33,12 +33,8 @@ export const createService = async (req, res, next) => {
             })
         }
 
-        if (business_doc.status !== BUSINESS_STATUS.APPROVED || !business_doc.active) {
-            return res.status(400).json({
-                success: false,
-                message: 'Business must be approved and active to add services.',
-            })
-        }
+        // Owners may add services while a business is still pending review.
+        // Public listings already hide services until the business is approved and active.
 
         let service = new Service({
             business,
