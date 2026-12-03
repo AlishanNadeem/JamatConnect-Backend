@@ -6,6 +6,7 @@ import {
     applyBillboardPurchase,
     BILLBOARD_ACTIVE_LIMIT,
     BILLBOARD_DURATION_DAYS,
+    countActiveBillboards,
     findPendingBillboardPurchase,
     getBillboardPricing,
     populateBillboard,
@@ -30,6 +31,17 @@ const mapSlot = (slot) => {
     return {
         ...slot,
         label: 'Sponsored',
+    }
+}
+
+const getBillboardAvailability = async () => {
+    const active_count = await countActiveBillboards()
+
+    return {
+        active_count,
+        active_limit: BILLBOARD_ACTIVE_LIMIT,
+        open_slots: Math.max(0, BILLBOARD_ACTIVE_LIMIT - active_count),
+        duration_days: BILLBOARD_DURATION_DAYS,
     }
 }
 
@@ -264,6 +276,8 @@ export const getMyBillboard = async (req, res, next) => {
         const owned_ids = await Business.find({ user: decoded.id }).distinct('_id')
         const pricing = getBillboardPricing()
 
+        const availability = await getBillboardAvailability()
+
         if (!owned_ids.length) {
             return res.status(200).json({
                 success: true,
@@ -273,6 +287,7 @@ export const getMyBillboard = async (req, res, next) => {
                     monthly_price_cents: pricing.monthly_price_cents,
                     currency: pricing.currency,
                 },
+                availability,
             })
         }
 
@@ -319,6 +334,7 @@ export const getMyBillboard = async (req, res, next) => {
                 monthly_price_cents: pricing.monthly_price_cents,
                 currency: pricing.currency,
             },
+            availability,
         })
     } catch (error) {
         logger.error(`Get My Billboard Error: ${error.message}`)
