@@ -145,7 +145,7 @@ export const generateRedemptionCode = (length = REDEMPTION_CODE_LENGTH) => {
     return Array.from({ length }, () => alphabet[crypto.randomInt(0, alphabet.length)]).join('')
 }
 
-export const BILLBOARD_ACTIVE_LIMIT = 5
+export const BILLBOARD_ACTIVE_LIMIT = 6
 
 export const MARKETPLACE_MAX_IMAGES = 10
 export const BILLBOARD_DURATION_DAYS = 30
